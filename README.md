@@ -1,4 +1,4 @@
-# Capital Quest
+# Capital Quest 💵
 
 A web-based financial life simulation game where players make decisions from age 16 to 67, experiencing real-world financial scenarios powered by AI.
 

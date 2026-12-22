@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Capital Quest</title>
+    <link rel="icon" type="image/png" href="assets/images/logo_draft.png">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="game-container">
+    <!-- Welcome screen: collect the player name before creating a game session. -->
+    <div id="start-screen">
+        <h1>Capital Quest</h1>
+        <p>Welcome to Capital Quest! This isn't just a game—it's your financial life story. Every choice you make, from college to career to buying a house, has real financial consequences. Learn to master your money, build wealth, and see the long-term impact of your decisions.</p>
+        <p>Enter your character's name to begin your financial journey.</p>
+        <div class="input-group">
+            <label class="visually-hidden" for="firstName">First name</label>
+            <input type="text" id="firstName" placeholder="First Name">
+            <label class="visually-hidden" for="lastName">Last name</label>
+            <input type="text" id="lastName" placeholder="Last Name">
+        </div>
+        <button id="start-button">Start Game</button>
+        <p class="disclaimer">All trademarks are the property of their respective owners. Any resemblance to real people or events is coincidental.</p>
+    </div>
+
+    <!-- The game stays hidden until the player starts; JavaScript fills in its content. -->
+    <div id="game-content" class="hidden">
+        <h1 id="heading-basic">Capital Quest</h1>
+        <!-- The status bar keeps the player’s current age and balance visible. -->
+        <header id="status-bar">
+            <div id="age-display">Age: 16</div>
+            <div id="money-bar-container">
+                <span id="money-display"></span>
+            </div>
+        </header>
+        <main>
+            <!-- Scenario text and choices are generated dynamically by the backend. -->
+            <div id="story-panel" aria-live="polite">
+                    <h2 id="scenario-title"></h2>
+                    <p id="story-text"></p>
+            </div>
+            <div id="split-container">
+                <!-- JavaScript shows one muted character video based on the player’s age. -->
+                <div id="bitmoji">
+                    <video id="vid-kid-hi" src="assets/videos/2.mp4" loop muted playsinline class="hidden"></video>
+                    <video id="vid-kid-chilling" src="assets/videos/6.mp4" loop muted playsinline class="hidden"></video>
+                    <video id="vid-kid-thinking" src="assets/videos/3.mp4" loop muted playsinline class="hidden"></video>
+                    <video id="vid-kid-surprised" src="assets/videos/4.mp4" loop muted playsinline class="hidden"></video>
+                    <video id="vid-kid-looking" src="assets/videos/5.mp4" loop muted playsinline class="hidden"></video>
+
+                    <video id="vid-adult-looking" src="assets/videos/8.mp4" loop muted playsinline class="hidden"></video>
+                    <video id="vid-adult-happy" src="assets/videos/9.mp4" loop muted playsinline class="hidden"></video>
+                    <video id="vid-adult-excited" src="assets/videos/10.mp4" loop muted playsinline class="hidden"></video>
+                    <video id="vid-adult-sad" src="assets/videos/11.mp4" loop muted playsinline class="hidden"></video>
+
+                    <video id="vid-old-guy" src="assets/videos/12.mp4" loop muted playsinline class="hidden"></video>
+                </div>
+                <div id="choices-container"></div>
+            </div>
+            <div id="next-year-container" class="hidden">
+                <button id="next-year-button">Advance to Next Year</button>
+            </div>
+        </main>
+
+        <!-- Optional controls for jumping ahead and inspecting past transactions. -->
+        <footer id="utility-bar">
+            <div id="age-jump-section">
+                <label class="visually-hidden" for="jump-age-input">Jump to age</label>
+                <input type="number" id="jump-age-input" placeholder="Jump to Age" min="17" max="67">
+                <button id="jump-button">Fast Forward</button>
+            </div>
+            <div class="dropdown">
+                <button id="history-button" aria-expanded="false" aria-controls="history-dropdown">Transaction Log</button>
+                <ul id="history-dropdown" class="dropdown-content"></ul>
+            </div>
+        </footer>
+    </div>
+</div>
+
+<!-- The retirement summary is displayed as a modal when the game ends. -->
+<div id="scorecard-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="persona-title">
+    <div class="modal-content">
+        <h2 id="persona-title"></h2>
+        <p id="summary-text"></p>
+        <div class="decision-box">
+            <h3>Best Decisions</h3>
+            <p id="best-decisions"></p>
+        </div>
+        <div class="decision-box">
+            <h3>Worst Decisions</h3>
+            <p id="worst-decisions"></p>
+        </div>
+        <button id="restart-button">Play Again</button>
+    </div>
+</div>
+
+<!-- A loading overlay gives feedback while the backend processes a request. -->
+<div id="loader" class="hidden" role="status" aria-live="polite">
+    <div class="spinner"></div>
+    <p id="loader-message">Loading...</p>
+</div>
+
+<!-- Load the game controller after the page elements it uses. -->
+<script src="script.js"></script>
+</body>
+</html>

@@ -1,11 +1,17 @@
+// Wait until the HTML is ready before looking up elements or attaching listeners.
 document.addEventListener('DOMContentLoaded', () => {
-    const API_BASE_URL = 'http://127.0.0.1:5000';
-    const START_BALANCE = 10000;
+    // Use the local Flask server for file/port 8000 previews; otherwise use this site’s origin.
+    const API_BASE_URL = (location.protocol === 'file:' || location.port === '8000')
+        ? 'http://127.0.0.1:5000'
+        : location.origin;
+    // Keep the current session and its latest data available to the UI handlers.
     let gameId = null;
-    let transactionLog = [];
-    let currentPlayerState = {}; 
+    let currentPlayerState = {};
+    let preparation = null;
 
+    // Cache page elements that the game updates in response to player actions.
     const loader = document.getElementById('loader');
+    const loaderMessage = document.getElementById('loader-message');
     const startScreen = document.getElementById('start-screen');
     const startButton = document.getElementById('start-button');
     const gameContent = document.getElementById('game-content');
@@ -16,7 +22,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const scenarioTitle = document.getElementById('scenario-title');
     const storyText = document.getElementById('story-text');
     const choicesContainer = document.getElementById('choices-container');
-    const nextYearContainer = document = document.getElementById('next-year-container');
+    const nextYearContainer = document.getElementById('next-year-container');
     const nextYearButton = document.getElementById('next-year-button');
     const firstNameInput = document.getElementById('firstName');
     const lastNameInput = document.getElementById('lastName');
@@ -27,16 +33,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const jumpButton = document.getElementById('jump-button');
 
     // --- VIDEO PLAYLISTS ---
-    const kidVideoPlaylist_withHi = ['vid-kid-hi', 'vid-kid-chilling', 'vid-kid-thinking', 'vid-kid-surprised', 'vid-kid-looking'];
     const kidVideoPlaylist_noHi = ['vid-kid-chilling', 'vid-kid-thinking', 'vid-kid-surprised', 'vid-kid-looking'];
     const adultVideoPlaylist = ['vid-adult-looking', 'vid-adult-happy', 'vid-adult-sad', 'vid-adult-excited'];
     const oldGuyVideo = 'vid-old-guy';
 
     // --- VIDEO CONTROL FUNCTIONS ---
     function hideAllVideos() {
-        bitmojiContainer.querySelectorAll('video').forEach(vid => vid.classList.add('hidden'));
+        bitmojiContainer.querySelectorAll('video').forEach(vid => {
+            vid.pause();
+            vid.classList.add('hidden');
+        });
     }
 
+    // Hide the other clips before playing the selected character animation.
     function showVideo(videoId) {
         hideAllVideos();
         const video = document.getElementById(videoId);
@@ -46,10 +55,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    //  LOADER 
-    function showLoader() {
+    //  LOADER
+    function showLoader(message = 'Loading...') {
+        loaderMessage.textContent = message;
         loader.classList.remove('hidden');
-        splitContainer.classList.add('hidden'); 
+        splitContainer.classList.add('hidden');
     }
 
     function hideLoader() {
@@ -57,6 +67,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- CORE GAME FUNCTIONS ---
+    // Reflect the backend’s latest age and balance in the status bar.
     function updateStatusUI(playerState) {
         if (!playerState) return;
         currentPlayerState = playerState;
@@ -64,10 +75,12 @@ document.addEventListener('DOMContentLoaded', () => {
             ageDisplay.textContent = `Age: ${playerState.age}`;
         }
         if (playerState.hasOwnProperty('balance')) {
-            moneyDisplay.textContent = `$${Math.round(playerState.balance).toLocaleString()}`;
+            const balance = Math.round(playerState.balance);
+            moneyDisplay.textContent = `${balance < 0 ? '-' : ''}$${Math.abs(balance).toLocaleString()}`;
         }
     }
 
+    // Display an AI-generated scenario and create a button for each choice.
     function renderEvent(event) {
         if (!event || event.error) {
             scenarioTitle.textContent = "An AI Error Occurred";
@@ -75,11 +88,11 @@ document.addEventListener('DOMContentLoaded', () => {
             choicesContainer.innerHTML = '';
             choicesContainer.classList.add('hidden');
             nextYearContainer.classList.remove('hidden');
-            showVideo('vid-kid-sad');
-            splitContainer.classList.add('hidden'); 
+            splitContainer.classList.add('hidden');
             return;
         }
 
+        // Pick a character animation for the player’s current life stage.
         if (currentPlayerState.age === 16) {
             showVideo('vid-kid-hi');
         } else if (currentPlayerState.age >= 50) {
@@ -107,50 +120,39 @@ document.addEventListener('DOMContentLoaded', () => {
         choicesContainer.classList.remove('hidden');
         nextYearContainer.classList.add('hidden');
 
-        
+
         splitContainer.classList.remove('hidden');
     }
 
+    // At retirement, populate the summary and let the player restart.
     function showScorecard(summary) {
         document.getElementById('persona-title').textContent = summary.persona_title;
         document.getElementById('summary-text').textContent = summary.summary;
-        document.getElementById('best-decisions').innerHTML = summary.best_decision;
-        document.getElementById('worst-decisions').innerHTML = summary.worst_decision;
+        document.getElementById('best-decisions').textContent = summary.best_decision;
+        document.getElementById('worst-decisions').textContent = summary.worst_decision;
         scorecardModal.classList.remove('hidden');
+        document.getElementById('restart-button').focus();
         document.getElementById('restart-button').onclick = () => window.location.reload();
     }
 
-    function recalculateBalanceFromTransactions() {
-        let balance = START_BALANCE;
-        for (const tx of transactionLog) {
-            if (tx.type === 'deposit') {
-                balance += tx.amount;
-            } else if (tx.type === 'withdrawal') {
-                balance -= tx.amount;
-            }
-        }
-        moneyDisplay.textContent = `$${Math.round(balance).toLocaleString()}`;
-    }
-
-    async function updateTransactionLogAndBalance() {
+    // EVENT LISTENERS AND HANDLERS
+    // Prepare the next scenario in the background after the current choice is saved.
+    async function prepareNextYear() {
         try {
-            const response = await fetch(`${API_BASE_URL}/game/history`, {
+            const response = await fetch(`${API_BASE_URL}/game/prepare-next`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ gameId })
             });
-            const data = await response.json();
-            transactionLog = data.transaction_history || [];
-            recalculateBalanceFromTransactions();
+            if (!response.ok) throw new Error('Preparation failed');
         } catch (error) {
-            console.error("Failed to fetch transaction log:", error);
+            console.error('Could not prepare the next year:', error);
         }
     }
 
-    // EVENT LISTENERS AND HANDLERS 
+    // Send the selected choice to the financial-decision or job endpoint.
     async function handleChoiceClick(choice) {
         showLoader();
-        choicesContainer.innerHTML = '';
         const endpoint = choice.financial_impact.hasOwnProperty('action') ? '/decision/mcq' : '/decision/job';
 
         try {
@@ -166,23 +168,28 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.playerState) {
                 updateStatusUI(data.playerState);
             }
-            await updateTransactionLogAndBalance();
-        } catch (error) {
-            console.error("handleChoiceClick Error:", error);
-            alert(`Error processing decision: ${error.message}`);
-        } finally {
-            hideLoader();
             choicesContainer.classList.add('hidden');
             nextYearContainer.classList.remove('hidden');
-
-          
             splitContainer.classList.add('hidden');
+            preparation = prepareNextYear();
+        } catch (error) {
+            console.error("handleChoiceClick Error:", error);
+            alert(`Could not confirm the decision: ${error.message}. Check the game state before trying again.`);
+            splitContainer.classList.remove('hidden');
+        } finally {
+            hideLoader();
         }
     }
 
+    // Advance the simulation and show the next event or the final scorecard.
     nextYearButton.addEventListener('click', async () => {
-        showLoader();
+        showLoader('Loading your next year...');
+        nextYearButton.disabled = true;
+        jumpButton.disabled = true;
         try {
+            // If the player clicks early, wait for the existing request instead of starting another.
+            if (preparation) await preparation;
+            preparation = null;
             const response = await fetch(`${API_BASE_URL}/game/advance-year`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -192,24 +199,28 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!response.ok || data.error) throw new Error(data.error || `Server error: ${response.status}`);
             if (data.gameOver) {
                 showScorecard(data.finalSummary);
-                splitContainer.classList.add('hidden'); 
+                splitContainer.classList.add('hidden');
             } else {
                 updateStatusUI(data.playerState);
-                renderEvent(data.nextEvent); 
-                await updateTransactionLogAndBalance();
+                renderEvent(data.nextEvent);
             }
         } catch (error) {
             console.error("advance-year Error:", error);
             scenarioTitle.textContent = "Error Advancing Year";
-            storyText.textContent = `Error: ${error.message}. Could not advance.`;
-            splitContainer.classList.add('hidden'); 
+            storyText.textContent = `Could not advance: ${error.message} If the connection was interrupted, check the game state before retrying.`;
+            splitContainer.classList.add('hidden');
+            nextYearContainer.classList.remove('hidden');
         } finally {
+            nextYearButton.disabled = false;
+            jumpButton.disabled = false;
             hideLoader();
         }
     });
 
+    // Load transactions on demand when the player opens the history dropdown.
     historyButton.addEventListener('click', async () => {
         const isVisible = historyDropdown.classList.toggle('show');
+        historyButton.setAttribute('aria-expanded', String(isVisible));
         if (!isVisible) return;
         historyDropdown.innerHTML = '<li>Loading...</li>';
         try {
@@ -219,25 +230,26 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify({ gameId })
             });
             const data = await response.json();
-            transactionLog = data.transaction_history || [];
+            if (!response.ok || data.error) throw new Error(data.error || 'Could not load history.');
+            const transactionLog = data.transaction_history || [];
             historyDropdown.innerHTML = '';
             if (transactionLog.length > 0) {
                 transactionLog.forEach(item => {
                     const li = document.createElement('li');
                     const amountText = item.type === 'deposit' ? `(+\$${Math.round(item.amount).toLocaleString()})` : `(-\$${Math.round(item.amount).toLocaleString()})`;
-                    li.innerHTML = `<strong>${item.transaction_date}</strong>: ${item.description || item.type} <span>${amountText}</span>`;
+                    li.textContent = `${item.transaction_date}: ${item.description || item.type} ${amountText}`;
                     historyDropdown.appendChild(li);
                 });
             } else {
                 historyDropdown.innerHTML = '<li>No transactions yet.</li>';
             }
-            recalculateBalanceFromTransactions();
         } catch (error) {
             console.error("Failed to load history:", error);
             historyDropdown.innerHTML = '<li>Error loading history</li>';
         }
     });
 
+    // Validate the target age before asking the backend to fast-forward.
     jumpButton.addEventListener('click', async () => {
         const currentAge = parseInt(ageDisplay.textContent.replace('Age: ', ''), 10);
         const targetAge = parseInt(jumpAgeInput.value, 10);
@@ -245,32 +257,42 @@ document.addEventListener('DOMContentLoaded', () => {
             alert(`Please enter a valid target age between ${currentAge + 1} and 67.`);
             return;
         }
-        showLoader();
-        choicesContainer.innerHTML = '';
-        nextYearContainer.classList.add('hidden');
+        const wasShowingChoices = !splitContainer.classList.contains('hidden');
+        const previousStory = storyText.textContent;
+        showLoader('Fast-forwarding and creating your AI scenario. This may take a moment.');
+        nextYearButton.disabled = true;
+        jumpButton.disabled = true;
         storyText.textContent = `Initiating fast forward to age ${targetAge}...`;
-        const response = await fetch(`${API_BASE_URL}/game/fast-forward`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ gameId: gameId, targetAge: targetAge })
-        });
-        const responseData = await response.json();
-        hideLoader();
-        jumpAgeInput.value = '';
-        if (responseData.gameOver) {
-            showScorecard(responseData.finalSummary);
-        } else if (!response.ok || responseData.error) {
-            alert(`Fast forward failed: ${responseData.error || 'Check console for server error.'}`);
+        try {
+            if (preparation) await preparation;
+            preparation = null;
+            const response = await fetch(`${API_BASE_URL}/game/fast-forward`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ gameId: gameId, targetAge: targetAge })
+            });
+            const responseData = await response.json();
+            if (!response.ok || responseData.error) throw new Error(responseData.error || 'Server error.');
+            jumpAgeInput.value = '';
             updateStatusUI(responseData.playerState);
-            nextYearContainer.classList.remove('hidden');
-            splitContainer.classList.add('hidden'); // Ensure hidden on fast forward error
-        } else {
-            updateStatusUI(responseData.playerState);
-            renderEvent(responseData.nextEvent);
-            storyText.textContent = `Fast forward complete. You are now age ${targetAge}. Time to make your next decision!`;
+            if (responseData.gameOver) {
+                showScorecard(responseData.finalSummary);
+            } else {
+                renderEvent(responseData.nextEvent);
+            }
+        } catch (error) {
+            console.error('Fast forward error:', error);
+            alert(`Could not confirm fast forward: ${error.message}. Check the game state before trying again.`);
+            storyText.textContent = previousStory;
+            if (wasShowingChoices) splitContainer.classList.remove('hidden');
+        } finally {
+            nextYearButton.disabled = false;
+            jumpButton.disabled = false;
+            hideLoader();
         }
     });
 
+    // Create a named game session, then request its first event.
     startButton.addEventListener('click', async () => {
         const firstName = firstNameInput.value.trim();
         const lastName = lastNameInput.value.trim();
@@ -287,16 +309,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ firstName, lastName })
             });
-            if (!response.ok) throw new Error(`Server error: ${response.status}`);
             const data = await response.json();
+            if (!response.ok || data.error) throw new Error(data.error || `Server error: ${response.status}`);
             gameId = data.gameId;
             updateStatusUI(data.playerState);
             nextYearButton.click();
         } catch (error) {
             hideLoader();
             console.error("Failed to start game:", error);
-            alert("Could not start the game. Make sure the backend is running.");
-            splitContainer.classList.add('hidden'); 
+            alert(`Could not start the game: ${error.message}`);
+            gameContent.classList.add('hidden');
+            startScreen.classList.remove('hidden');
+            firstNameInput.focus();
         }
     });
 });

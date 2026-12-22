@@ -1,6 +1,8 @@
 import os
 import json
+import time
 from dotenv import load_dotenv
+from google.api_core.exceptions import ServiceUnavailable
 import google.generativeai as genai
 
 load_dotenv()
@@ -8,14 +10,31 @@ genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
 
 def _call_generative_model(prompt):
     try:
-        model = genai.GenerativeModel('gemini-flash-latest')
-        response = model.generate_content(prompt)
-        cleaned_text = response.text.replace("```json", "").replace("```", "").strip()
-        return json.loads(cleaned_text)
+        model = genai.GenerativeModel('gemini-3.5-flash-lite')
+        # Give slower scenarios time to finish. Avoid automatic retries so a
+        # service outage does not silently consume several requests and minutes.
+        try:
+            response = model.generate_content(
+                prompt,
+                generation_config={"response_mime_type": "application/json"},
+                request_options={"timeout": 90, "retry": None},
+            )
+        except ServiceUnavailable:
+            # Retry once for a temporary 503, but not indefinitely or on quota errors.
+            time.sleep(1)
+            response = model.generate_content(
+                prompt,
+                generation_config={"response_mime_type": "application/json"},
+                request_options={"timeout": 90, "retry": None},
+            )
+        return json.loads(response.text)
 
+    except json.JSONDecodeError:
+        print("Gemini returned invalid JSON.", flush=True)
+        return {"error": "Gemini returned an invalid response. Your game has not advanced; please try again."}
     except Exception as e:
-        print(f"Error calling Generative AI Model: {e}")
-        return {"error": "Failed to generate scenario from AI model."}
+        print(f"Error calling Generative AI Model: {type(e).__name__}", flush=True)
+        return {"error": "Gemini did not return a scenario. Your game has not advanced; please try again."}
 
 def generate_mcq(name, age, date, balance, income, life_events, specifier="N/A"):
     prompt = f"""

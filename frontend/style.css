@@ -1,6 +1,8 @@
+/* Import fonts for body text and headings. */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
 @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@700&display=swap');
 
+/* Reset default spacing and center the game on the page. */
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
     font-family: 'Inter', sans-serif;
@@ -13,11 +15,12 @@ body {
     padding: 20px;
 }
 
+/* The main card holds either the welcome screen or the active game. */
 #game-container {
     background-color: #f2f2f2;
     width: 100%;
     max-width: 1080px;
-    height: 720px;
+    min-height: 720px;
     border-radius: 20px;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
     overflow: hidden;
@@ -25,6 +28,7 @@ body {
     flex-direction: column;
 }
 
+/* Welcome screen layout, name inputs, and start button. */
 #start-screen {
     padding: 2rem;
     text-align: center;
@@ -58,6 +62,7 @@ body {
 
 /* After Game Starts */
 
+/* Place the animated character next to the decision buttons. */
 #split-container{
     display: flex;
     align-items: center;
@@ -65,12 +70,14 @@ body {
     gap: 1rem;
 }
 
+/* Crop the character videos into a circular frame. */
 #bitmoji {
     right:20px;
     align-items: center;
     justify-content: center;
     width: 250px;
     height: 250px;
+    flex-shrink: 0;
     border-radius: 50%;
     border-color: #344e41;
     background-color: #e6e6e6;
@@ -87,6 +94,7 @@ body {
         object-fit: cover; /* This is the key property */
     }
 
+/* Arrange the status bar, story, choices, and footer vertically. */
 #game-content { display: flex; flex-direction: column; flex-grow: 1; }
 #heading-basic {
     font-family: 'Oswald', sans-serif;
@@ -112,6 +120,7 @@ main {
     flex-direction: column;
     min-height: 0;
 }
+/* Allow longer scenarios to scroll within the story area. */
 #story-panel {
     flex: 1 1 0;
     padding: 1rem 1.5rem;
@@ -125,6 +134,7 @@ main {
     font-size: 1.25rem;
     line-height: 1.6;
 }
+/* Decision buttons and the next-year button share a visual style. */
 #choices-container { display: grid; gap: 0.75rem; padding: 1.5rem; flex:1;flex-basis:70%; }
 #choices-container button, #next-year-button {
     font-family: 'Inter', sans-serif;
@@ -143,6 +153,7 @@ main {
 #next-year-container { padding: 1.5rem; }
 #next-year-button { text-align: center; width: 100%; font-family: 'Oswald', sans-serif; text-transform: uppercase; }
 
+/* Bottom controls: age jump and the transaction history dropdown. */
 #utility-bar {
     display: flex;
     justify-content: space-between;
@@ -199,6 +210,7 @@ main {
 .dropdown-content li span { float: right; font-weight: 600; }
 .show { display: block; }
 
+/* Fixed overlay for the final financial persona and decision summary. */
 #scorecard-modal {
     position: fixed; top: 0; left: 0; width: 100%; height: 100%;
     background: rgba(0, 0, 0, 0.6);
@@ -218,12 +230,15 @@ main {
     font-family: 'Oswald', sans-serif; font-size: 1.2rem; color: #ffffff; background-color: #588157;
     border: none; padding: 0.8rem 1.5rem; border-radius: 12px; cursor: pointer; margin-top: 1rem; text-transform: uppercase;
 }
+/* JavaScript toggles this class to show and hide screens and controls. */
 .hidden { display: none !important; }
 
+/* Loading overlay and rotating spinner for asynchronous requests. */
 #loader {
     position: fixed; top: 0; left: 0; width: 100%; height: 100%;
     background: rgba(255, 255, 255, 0.7);
-    display: flex; align-items: center; justify-content: center; z-index: 2000;
+    display: flex; flex-direction: column; gap: 1rem; align-items: center; justify-content: center; z-index: 2000;
+    text-align: center; padding: 1rem;
 }
 .spinner {
     width: 50px;
@@ -235,6 +250,7 @@ main {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* Customize the story scrollbar in browsers that support these selectors. */
 #story-panel::-webkit-scrollbar {
   width: 8px;
 }
@@ -245,4 +261,37 @@ main {
   background-color: #a8a8a8;
   border-radius: 10px;
   border: 2px solid #f2f2f2;
+}
+
+/* Keep labels available to screen readers while the placeholders remain visible. */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* Show keyboard users which control is selected. */
+button:focus-visible, input:focus-visible {
+    outline: 3px solid #234b32;
+    outline-offset: 3px;
+}
+
+/* On small screens, stack the character, choices, and footer controls. */
+@media (max-width: 600px) {
+    body { padding: 12px; align-items: flex-start; }
+    #game-container { min-height: calc(100vh - 24px); }
+    #start-screen { padding: 1.5rem; }
+    #start-screen .input-group { flex-direction: column; }
+    #split-container { flex-direction: column; padding: 1rem; }
+    #bitmoji { right: 0; width: 170px; height: 170px; }
+    #choices-container { width: 100%; padding: 1rem 0; }
+    #story-text { font-size: 1.1rem; }
+    #utility-bar { flex-wrap: wrap; gap: 0.75rem; }
+    .dropdown-content { min-width: 250px; max-width: calc(100vw - 48px); }
 }

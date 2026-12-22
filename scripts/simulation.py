@@ -15,15 +15,14 @@ AI-generated scenarios (questions) fall into each of the 8 topics:
 - Comprehending risk
 
 Usage examples:
-  python sim_topic_counter.py --runs 10                 # Auto-detects mode (server/offline)
-  python sim_topic_counter.py --runs 50 --mode server   # Uses running Flask API at http://localhost:5500
-  python sim_topic_counter.py --runs 20 --mode offline  # Calls ai_agent directly without server
-  python sim_topic_counter.py --base-url http://localhost:5500 --runs 5
+  python -m scripts.simulation --runs 10                 # Auto-detects mode (server/offline)
+  python -m scripts.simulation --runs 50 --mode server   # Uses Flask at http://localhost:5000
+  python -m scripts.simulation --runs 20 --mode offline  # Calls ai_agent directly without server
+  python -m scripts.simulation --base-url http://localhost:5000 --runs 5
 
 Notes:
-- Server mode expects the Flask app (python app.py) to be running locally.
-- Offline mode simulates ages and generates scenarios via ai_agent. It will fall back to
-  built-in scenarios if the AI API is unavailable.
+- Server mode expects the Flask app (python -m backend.app) to be running locally.
+- Offline mode simulates ages and generates scenarios via ai_agent and requires the AI API.
 """
 from __future__ import annotations
 
@@ -37,7 +36,7 @@ import requests
 
 # Attempt to import project modules when running from repo root
 try:
-    import ai_agent  # type: ignore
+    from backend import ai_agent  # type: ignore
 except Exception:
     ai_agent = None  # Will only be needed in offline mode
 
@@ -160,6 +159,12 @@ class ServerSimulator:
         resp.raise_for_status()
         return resp.json()
 
+    def choose(self, game_id: str, choice: Dict[str, Any]):
+        impact = choice.get('financial_impact') or {}
+        endpoint = '/decision/mcq' if 'action' in impact else '/decision/job'
+        resp = self.session.post(f'{self.base_url}{endpoint}', json={'gameId': game_id, 'choice': choice}, timeout=30)
+        resp.raise_for_status()
+
     def run_once(self, max_years: int = 80) -> List[Dict[str, Any]]:
         game_id = self.start_game()
         events: List[Dict[str, Any]] = []
@@ -170,6 +175,9 @@ class ServerSimulator:
             # When not gameOver, a scenario should be present under nextEvent
             if "nextEvent" in data and isinstance(data["nextEvent"], dict):
                 events.append(data["nextEvent"])  # collect for classification
+                choices = data['nextEvent'].get('choices') or []
+                if choices:
+                    self.choose(game_id, choices[0])
         return events
 
 
@@ -256,7 +264,7 @@ def aggregate_counts(all_events: List[Dict[str, Any]]) -> Dict[str, int]:
 def main():
     parser = argparse.ArgumentParser(description="Run FinLife simulations and count AI question topics.")
     parser.add_argument("--runs", type=int, default=10, help="Number of simulation runs")
-    parser.add_argument("--base-url", type=str, default="http://localhost:5500", help="FinLife server base URL")
+    parser.add_argument("--base-url", type=str, default="http://localhost:5000", help="FinLife server base URL")
     parser.add_argument("--mode", choices=["auto", "server", "offline"], default="auto", help="Run mode")
     args = parser.parse_args()
 
@@ -271,7 +279,7 @@ def main():
 
     if mode == "server":
         if not server.health():
-            print("[error] Server not reachable at /health. Start the app (python app.py) or use --mode offline.")
+            print("[error] Server not reachable at /health. Start the app (python -m backend.app) or use --mode offline.")
             sys.exit(2)
         for i in range(args.runs):
             try:

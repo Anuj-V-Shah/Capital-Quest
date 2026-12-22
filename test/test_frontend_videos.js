@@ -21,18 +21,17 @@ function makeElement() {
     };
 }
 
-async function playDecision(age, balanceAfter, fail = false) {
+async function playDecision(age, choices, fail = false) {
     const elements = {};
     const element = id => elements[id] ||= makeElement();
     const videoIds = ['young', 'adult', 'older'].flatMap(stage =>
         ['arms-crossed', 'thoughtful', 'worried'].map(kind => `vid-${stage}-${kind}`));
     element('bitmoji').querySelectorAll = () => videoIds.map(element);
-    const choice = { description: 'Make a choice', financial_impact: { action: 'WITHDRAWAL', amount: 100 } };
     const state = balance => ({ age, balance });
     const fetch = async url => {
         if (url.endsWith('/game/start')) return { ok: true, json: async () => ({ gameId: 'test', playerState: state(1000) }) };
-        if (url.endsWith('/game/advance-year')) return { ok: true, json: async () => ({ playerState: state(1000), nextEvent: { scenario_title: 'Choice', scenario_description: 'Choose', choices: [choice] } }) };
-        if (url.endsWith('/decision/mcq')) return { ok: !fail, json: async () => fail ? { error: 'Failed' } : { playerState: state(balanceAfter) } };
+        if (url.endsWith('/game/advance-year')) return { ok: true, json: async () => ({ playerState: state(1000), nextEvent: { scenario_title: 'Choice', scenario_description: 'Choose', choices } }) };
+        if (url.endsWith('/decision/mcq')) return { ok: !fail, json: async () => fail ? { error: 'Failed' } : { playerState: state(900) } };
         if (url.endsWith('/game/prepare-next')) return { ok: true };
         throw new Error(`Unexpected request: ${url}`);
     };
@@ -50,29 +49,44 @@ async function playDecision(age, balanceAfter, fail = false) {
     vm.runInNewContext(fs.readFileSync('frontend/script.js', 'utf8'), context);
     await element('start-button').click();
     await element('next-year-button').result;
-    await element('choices-container').children[0].onclick();
     return { element, videoIds };
 }
 
-test('a confirmed loss shows the worried video for each age group', async () => {
+const withdrawal = amount => ({ description: 'Spend', financial_impact: { action: 'WITHDRAWAL', amount } });
+const deposit = amount => ({ description: 'Save', financial_impact: { action: 'DEPOSIT', amount } });
+const job = { description: 'Work', financial_impact: { income: 12000, title: 'Job' } };
+
+test('two or three spending options show worried Jimmy on the decision screen for each age', async () => {
     for (const [age, stage] of [[16, 'young'], [24, 'adult'], [50, 'older']]) {
-        const { element, videoIds } = await playDecision(age, 900);
-        assert.equal(element('split-container').classList.contains('hidden'), false);
-        assert.equal(element('choices-container').classList.contains('hidden'), true);
-        for (const id of videoIds) assert.equal(element(id).classList.contains('hidden'), id !== `vid-${stage}-worried`);
+        for (const choices of [[withdrawal(100), withdrawal(50), deposit(0)], [withdrawal(1), withdrawal(2), withdrawal(3)]]) {
+            const { element, videoIds } = await playDecision(age, choices);
+            assert.equal(element('split-container').classList.contains('hidden'), false);
+            assert.equal(element('choices-container').classList.contains('hidden'), false);
+            for (const id of videoIds) assert.equal(element(id).classList.contains('hidden'), id !== `vid-${stage}-worried`);
+            await element('choices-container').children[0].onclick();
+            assert.equal(element('split-container').classList.contains('hidden'), true);
+            assert.equal(element('choices-container').classList.contains('hidden'), true);
+        }
     }
 });
 
-test('a decision with no loss does not show a worried video', async () => {
-    for (const balance of [1000, 1100]) {
-        const { element, videoIds } = await playDecision(16, balance);
-        assert.equal(element('split-container').classList.contains('hidden'), true);
+test('fewer than two spending options, zero withdrawals, and job choices use regular videos', async () => {
+    for (const choices of [
+        [withdrawal(100), deposit(0), deposit(500)],
+        [withdrawal(0), withdrawal(5), deposit(0)],
+        [withdrawal(5), withdrawal(10)],
+        [job, job, job],
+    ]) {
+        const { element, videoIds } = await playDecision(16, choices);
+        assert.equal(element('split-container').classList.contains('hidden'), false);
         for (const id of videoIds.filter(id => id.endsWith('-worried'))) assert.equal(element(id).classList.contains('hidden'), true);
     }
 });
 
-test('a failed decision does not show worried Jimmy', async () => {
-    const { element, videoIds } = await playDecision(16, 900, true);
+test('a failed decision keeps the same decision screen visible', async () => {
+    const { element } = await playDecision(16, [withdrawal(10), withdrawal(20), deposit(0)], true);
+    await element('choices-container').children[0].onclick();
+    assert.equal(element('split-container').classList.contains('hidden'), false);
     assert.equal(element('choices-container').classList.contains('hidden'), false);
-    for (const id of videoIds.filter(id => id.endsWith('-worried'))) assert.equal(element(id).classList.contains('hidden'), true);
+    assert.equal(element('vid-young-worried').classList.contains('hidden'), false);
 });

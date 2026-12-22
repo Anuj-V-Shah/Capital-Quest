@@ -91,15 +91,24 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        // Pick a character animation for the player’s current life stage.
+        // Use the worried animation when at least two of three choices cost money.
+        const costlyChoices = event.choices.filter(choice =>
+            choice.financial_impact.action === 'WITHDRAWAL' && choice.financial_impact.amount > 0
+        ).length;
         let playlist = youngVideos;
+        let worriedVideo = 'vid-young-worried';
         if (currentPlayerState.age >= 50) {
             playlist = olderVideos;
+            worriedVideo = 'vid-older-worried';
         } else if (currentPlayerState.age >= 24) {
             playlist = adultVideos;
+            worriedVideo = 'vid-adult-worried';
         }
-        const randomVideoId = playlist[Math.floor(Math.random() * playlist.length)];
-        showVideo(randomVideoId);
+        if (event.choices.length === 3 && costlyChoices >= 2) {
+            showVideo(worriedVideo);
+        } else {
+            showVideo(playlist[Math.floor(Math.random() * playlist.length)]);
+        }
 
         scenarioTitle.textContent = event.scenario_title;
         storyText.textContent = event.scenario_description;
@@ -147,7 +156,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Send the selected choice to the financial-decision or job endpoint.
     async function handleChoiceClick(choice) {
-        const previousBalance = currentPlayerState.balance;
         showLoader();
         const endpoint = choice.financial_impact.hasOwnProperty('action') ? '/decision/mcq' : '/decision/job';
 
@@ -166,20 +174,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             choicesContainer.classList.add('hidden');
             nextYearContainer.classList.remove('hidden');
-            // Show worried Jimmy only when the confirmed decision cost money.
-            if (data.playerState && typeof previousBalance === 'number' &&
-                typeof data.playerState.balance === 'number' && data.playerState.balance < previousBalance) {
-                let worriedVideo = 'vid-young-worried';
-                if (currentPlayerState.age >= 50) {
-                    worriedVideo = 'vid-older-worried';
-                } else if (currentPlayerState.age >= 24) {
-                    worriedVideo = 'vid-adult-worried';
-                }
-                showVideo(worriedVideo);
-                splitContainer.classList.remove('hidden');
-            } else {
-                splitContainer.classList.add('hidden');
-            }
+            splitContainer.classList.add('hidden');
             preparation = prepareNextYear();
         } catch (error) {
             console.error("handleChoiceClick Error:", error);

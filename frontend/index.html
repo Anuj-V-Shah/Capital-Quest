@@ -10,17 +10,11 @@
 <body>
 
 <div id="game-container">
-    <!-- Welcome screen: collect the player name before creating a game session. -->
+    <!-- Introduce the character before starting the game. -->
     <div id="start-screen">
         <h1>Capital Quest</h1>
-        <p>Welcome to Capital Quest! This isn't just a game—it's your financial life story. Every choice you make, from college to career to buying a house, has real financial consequences. Learn to master your money, build wealth, and see the long-term impact of your decisions.</p>
-        <p>Enter your character's name to begin your financial journey.</p>
-        <div class="input-group">
-            <label class="visually-hidden" for="firstName">First name</label>
-            <input type="text" id="firstName" placeholder="First Name">
-            <label class="visually-hidden" for="lastName">Last name</label>
-            <input type="text" id="lastName" placeholder="Last Name">
-        </div>
+        <p>Meet Jimmy! He's 16 and just beginning his financial journey.</p>
+        <p>Help Jimmy make decisions about work, education, and money as he grows up. Your choices will shape his life all the way to retirement at age 67.</p>
         <button id="start-button">Start Game</button>
         <p class="disclaimer">All trademarks are the property of their respective owners. Any resemblance to real people or events is coincidental.</p>
     </div>
@@ -44,18 +38,15 @@
             <div id="split-container">
                 <!-- JavaScript shows one muted character video based on the player’s age. -->
                 <div id="bitmoji">
-                    <video id="vid-kid-hi" src="assets/videos/2.mp4" loop muted playsinline class="hidden"></video>
-                    <video id="vid-kid-chilling" src="assets/videos/6.mp4" loop muted playsinline class="hidden"></video>
-                    <video id="vid-kid-thinking" src="assets/videos/3.mp4" loop muted playsinline class="hidden"></video>
-                    <video id="vid-kid-surprised" src="assets/videos/4.mp4" loop muted playsinline class="hidden"></video>
-                    <video id="vid-kid-looking" src="assets/videos/5.mp4" loop muted playsinline class="hidden"></video>
-
-                    <video id="vid-adult-looking" src="assets/videos/8.mp4" loop muted playsinline class="hidden"></video>
-                    <video id="vid-adult-happy" src="assets/videos/9.mp4" loop muted playsinline class="hidden"></video>
-                    <video id="vid-adult-excited" src="assets/videos/10.mp4" loop muted playsinline class="hidden"></video>
-                    <video id="vid-adult-sad" src="assets/videos/11.mp4" loop muted playsinline class="hidden"></video>
-
-                    <video id="vid-old-guy" src="assets/videos/12.mp4" loop muted playsinline class="hidden"></video>
+                    <video id="vid-young-arms-crossed" src="assets/videos/young-arms-crossed.mp4" preload="none" loop muted playsinline class="hidden"></video>
+                    <video id="vid-adult-arms-crossed" src="assets/videos/adult-arms-crossed.mp4" preload="none" loop muted playsinline class="hidden"></video>
+                    <video id="vid-older-arms-crossed" src="assets/videos/older-arms-crossed.mp4" preload="none" loop muted playsinline class="hidden"></video>
+                    <video id="vid-young-thoughtful" src="assets/videos/young-thoughtful.mp4" preload="none" loop muted playsinline class="hidden"></video>
+                    <video id="vid-adult-thoughtful" src="assets/videos/adult-thoughtful.mp4" preload="none" loop muted playsinline class="hidden"></video>
+                    <video id="vid-older-thoughtful" src="assets/videos/older-thoughtful.mp4" preload="none" loop muted playsinline class="hidden"></video>
+                    <video id="vid-young-worried" src="assets/videos/young-worried.mp4" preload="none" loop muted playsinline class="hidden"></video>
+                    <video id="vid-adult-worried" src="assets/videos/adult-worried.mp4" preload="none" loop muted playsinline class="hidden"></video>
+                    <video id="vid-older-worried" src="assets/videos/older-worried.mp4" preload="none" loop muted playsinline class="hidden"></video>
                 </div>
                 <div id="choices-container"></div>
             </div>

@@ -24,18 +24,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const choicesContainer = document.getElementById('choices-container');
     const nextYearContainer = document.getElementById('next-year-container');
     const nextYearButton = document.getElementById('next-year-button');
-    const firstNameInput = document.getElementById('firstName');
-    const lastNameInput = document.getElementById('lastName');
     const scorecardModal = document.getElementById('scorecard-modal');
     const historyButton = document.getElementById('history-button');
     const historyDropdown = document.getElementById('history-dropdown');
     const jumpAgeInput = document.getElementById('jump-age-input');
     const jumpButton = document.getElementById('jump-button');
 
-    // --- VIDEO PLAYLISTS ---
-    const kidVideoPlaylist_noHi = ['vid-kid-chilling', 'vid-kid-thinking', 'vid-kid-surprised', 'vid-kid-looking'];
-    const adultVideoPlaylist = ['vid-adult-looking', 'vid-adult-happy', 'vid-adult-sad', 'vid-adult-excited'];
-    const oldGuyVideo = 'vid-old-guy';
+    // Two animations for each stage of the player's life.
+    const youngVideos = ['vid-young-arms-crossed', 'vid-young-thoughtful'];
+    const adultVideos = ['vid-adult-arms-crossed', 'vid-adult-thoughtful'];
+    const olderVideos = ['vid-older-arms-crossed', 'vid-older-thoughtful'];
 
     // --- VIDEO CONTROL FUNCTIONS ---
     function hideAllVideos() {
@@ -50,6 +48,7 @@ document.addEventListener('DOMContentLoaded', () => {
         hideAllVideos();
         const video = document.getElementById(videoId);
         if (video) {
+            video.currentTime = 0;
             video.classList.remove('hidden');
             video.play().catch(e => console.error("Video play failed:", e));
         }
@@ -93,18 +92,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // Pick a character animation for the player’s current life stage.
-        if (currentPlayerState.age === 16) {
-            showVideo('vid-kid-hi');
-        } else if (currentPlayerState.age >= 50) {
-            showVideo(oldGuyVideo);
+        let playlist = youngVideos;
+        if (currentPlayerState.age >= 50) {
+            playlist = olderVideos;
         } else if (currentPlayerState.age >= 24) {
-            const randomVideoId = adultVideoPlaylist[Math.floor(Math.random() * adultVideoPlaylist.length)];
-            showVideo(randomVideoId);
-        } else {
-            const playlist = kidVideoPlaylist_noHi;
-            const randomVideoId = playlist[Math.floor(Math.random() * playlist.length)];
-            showVideo(randomVideoId);
+            playlist = adultVideos;
         }
+        const randomVideoId = playlist[Math.floor(Math.random() * playlist.length)];
+        showVideo(randomVideoId);
 
         scenarioTitle.textContent = event.scenario_title;
         storyText.textContent = event.scenario_description;
@@ -152,6 +147,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Send the selected choice to the financial-decision or job endpoint.
     async function handleChoiceClick(choice) {
+        const previousBalance = currentPlayerState.balance;
         showLoader();
         const endpoint = choice.financial_impact.hasOwnProperty('action') ? '/decision/mcq' : '/decision/job';
 
@@ -170,7 +166,20 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             choicesContainer.classList.add('hidden');
             nextYearContainer.classList.remove('hidden');
-            splitContainer.classList.add('hidden');
+            // Show worried Jimmy only when the confirmed decision cost money.
+            if (data.playerState && typeof previousBalance === 'number' &&
+                typeof data.playerState.balance === 'number' && data.playerState.balance < previousBalance) {
+                let worriedVideo = 'vid-young-worried';
+                if (currentPlayerState.age >= 50) {
+                    worriedVideo = 'vid-older-worried';
+                } else if (currentPlayerState.age >= 24) {
+                    worriedVideo = 'vid-adult-worried';
+                }
+                showVideo(worriedVideo);
+                splitContainer.classList.remove('hidden');
+            } else {
+                splitContainer.classList.add('hidden');
+            }
             preparation = prepareNextYear();
         } catch (error) {
             console.error("handleChoiceClick Error:", error);
@@ -257,7 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
             alert(`Please enter a valid target age between ${currentAge + 1} and 67.`);
             return;
         }
-        const wasShowingChoices = !splitContainer.classList.contains('hidden');
+        const wasShowingCharacter = !splitContainer.classList.contains('hidden');
         const previousStory = storyText.textContent;
         showLoader('Fast-forwarding and creating your AI scenario. This may take a moment.');
         nextYearButton.disabled = true;
@@ -284,7 +293,7 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error('Fast forward error:', error);
             alert(`Could not confirm fast forward: ${error.message}. Check the game state before trying again.`);
             storyText.textContent = previousStory;
-            if (wasShowingChoices) splitContainer.classList.remove('hidden');
+            if (wasShowingCharacter) splitContainer.classList.remove('hidden');
         } finally {
             nextYearButton.disabled = false;
             jumpButton.disabled = false;
@@ -292,14 +301,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Create a named game session, then request its first event.
+    // Start Jimmy's game session, then request his first event.
     startButton.addEventListener('click', async () => {
-        const firstName = firstNameInput.value.trim();
-        const lastName = lastNameInput.value.trim();
-        if (!firstName || !lastName) {
-            alert("Please enter a first and last name.");
-            return;
-        }
         showLoader();
         startScreen.classList.add('hidden');
         gameContent.classList.remove('hidden');
@@ -307,7 +310,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const response = await fetch(`${API_BASE_URL}/game/start`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ firstName, lastName })
+                body: JSON.stringify({})
             });
             const data = await response.json();
             if (!response.ok || data.error) throw new Error(data.error || `Server error: ${response.status}`);
@@ -320,7 +323,7 @@ document.addEventListener('DOMContentLoaded', () => {
             alert(`Could not start the game: ${error.message}`);
             gameContent.classList.add('hidden');
             startScreen.classList.remove('hidden');
-            firstNameInput.focus();
+            startButton.focus();
         }
     });
 });

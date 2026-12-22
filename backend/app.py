@@ -199,10 +199,14 @@ def health():
 
 @app.route('/game/start', methods=['POST'])
 def start_game():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
     if not isinstance(data, dict):
         return jsonify({'error': 'Please enter a first and last name.'}), 400
-    first, last = data.get('firstName'), data.get('lastName')
+    # Nessie requires a first and last name; the game introduces him as Jimmy.
+    is_jimmy = not data
+    first, last = ('Jimmy', 'Quest') if is_jimmy else (data.get('firstName'), data.get('lastName'))
     if not isinstance(first, str) or not isinstance(last, str) or not first.strip() or not last.strip() or len(first) > 100 or len(last) > 100:
         return jsonify({'error': 'Please enter a first and last name (up to 100 characters each).'}), 400
     try:
@@ -212,7 +216,7 @@ def start_game():
         return jsonify({'error': 'Could not create a Nessie sandbox account. Please check your key and try again.'}), 503
     game_id = str(uuid.uuid4())
     game_sessions[game_id] = {
-        'name': first.strip() + ' ' + last.strip(), 'age': START_AGE,
+        'name': 'Jimmy' if is_jimmy else first.strip() + ' ' + last.strip(), 'age': START_AGE,
         'currentDate': date(date.today().year, 1, 1), 'balance': START_BALANCE,
         'income': 0, 'jobTitle': 'Unemployed', 'life_events': [],
         'transactions': [], 'started': False, 'pending_choices': [],

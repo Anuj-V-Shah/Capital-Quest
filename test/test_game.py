@@ -55,6 +55,15 @@ class GameTests(unittest.TestCase):
         self.assertEqual(response.json['playerState']['balance'], START_BALANCE)
         self.assertEqual(response.json['nextEvent'], JOB)
 
+    def test_default_game_starts_with_jimmy(self):
+        response = self.client.post('/game/start', json={})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['playerState']['name'], 'Jimmy')
+        self.assertEqual(response.json['playerState']['age'], 16)
+        self.customer.assert_called_with('Jimmy', 'Quest')
+        first_year = self.client.post('/game/advance-year', json={'gameId': response.json['gameId']})
+        self.assertIn('Jimmy', first_year.json['nextEvent']['scenario_description'])
+
     def test_first_scenario_is_fixed_except_for_name_and_uses_no_ai(self):
         with patch('backend.app.ai_agent.generate_jo') as job_ai, patch('backend.app.ai_agent.generate_mcq') as mcq_ai:
             first = self.advance().json['nextEvent']

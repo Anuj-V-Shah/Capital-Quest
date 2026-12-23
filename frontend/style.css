@@ -35,7 +35,7 @@ body {
     display: flex;
     flex-direction: column;
     justify-content: center;
-    height: 100%;
+    flex-grow: 1;
 }
 #start-screen h1 {
     font-family: 'Oswald', sans-serif;
@@ -43,12 +43,25 @@ body {
     text-transform: uppercase;
     margin-bottom: 1rem;
 }
+#welcome-portrait {
+    width: min(280px, 70vw);
+    aspect-ratio: 1;
+    flex-shrink: 0;
+    align-self: center;
+    border-radius: 50%;
+    border: 4px solid #344e41;
+    background: white;
+    overflow: hidden;
+    margin-top: auto;
+}
+#welcome-video { width: 100%; height: 100%; object-fit: cover; transform: translateX(8%); }
 #start-screen p { margin-bottom: 1.5rem; }
 #start-screen button {
     font-family: 'Oswald', sans-serif; font-size: 1.2rem; color: #ffffff; background-color: #588157;
     border: none; padding: 0.8rem 1.5rem; border-radius: 12px; cursor: pointer; text-transform: uppercase;
+    width: min(320px, 100%); align-self: center;
 }
-#start-screen .disclaimer { font-size: 0.75rem; color: #888; margin-top: auto; padding-top: 1rem; }
+#start-screen .disclaimer { font-size: 0.75rem; color: #888; margin: 1rem 0; }
 
 
 
@@ -128,6 +141,8 @@ main {
 }
 /* Decision buttons and the next-year button share a visual style. */
 #choices-container { display: grid; gap: 0.75rem; padding: 1.5rem; flex:1;flex-basis:70%; }
+.custom-goal-form { display: grid; gap: 0.5rem; }
+.custom-goal-form input { width: 100%; padding: 0.75rem; border: 1px solid #ccc; border-radius: 8px; font: inherit; }
 #choices-container button, #next-year-button {
     font-family: 'Inter', sans-serif;
     font-size: 1rem;
@@ -153,6 +168,7 @@ main {
     background-color: #e6e6e6;
     border-top: 1px solid #dcdcdc;
 }
+#game-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; margin-left: auto; }
 #age-jump-section { display: flex; gap: 0.5rem; }
 #jump-age-input { width: 120px; border-radius: 8px; border: 1px solid #ccc; padding: 0.5rem; }
 #jump-button {
@@ -166,7 +182,7 @@ main {
      border-radius: 8px;
      cursor: pointer;
  }
-#history-button {
+#history-button, #exit-button {
     font-family: 'Oswald', sans-serif;
     font-size: 0.9rem;
     text-transform: uppercase;

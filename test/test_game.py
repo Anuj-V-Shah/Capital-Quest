@@ -3,7 +3,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-from backend.app import app, first_event, game_sessions, game_locks, START_BALANCE
+from backend.app import app, first_event, game_sessions, game_locks, START_BALANCE, annual_expenses
 from backend import api_client
 
 MCQ = {
@@ -17,6 +17,14 @@ JOB = first_event('Test Player')
 SUMMARY = {'persona_title': 'Saver', 'summary': 'A journey.', 'best_decision': 'Saving', 'worst_decision': 'Spending'}
 
 
+def goal_scenario(name, age, goal, balance, income, events):
+    return {'scenario_title': 'Goal opportunity', 'scenario_description': f'{name} wants to pursue {goal}.', 'choices': [
+        {'description': 'Practice', 'financial_impact': {'action': 'DEPOSIT', 'amount': 0, 'description': 'Practice'}, 'advances_goal': True},
+        {'description': 'Take a class', 'financial_impact': {'action': 'WITHDRAWAL', 'amount': 100, 'description': 'Class'}, 'advances_goal': True},
+        {'description': 'Wait', 'financial_impact': {'action': 'DEPOSIT', 'amount': 0, 'description': 'Wait'}, 'advances_goal': False},
+    ]}
+
+
 class GameTests(unittest.TestCase):
     def setUp(self):
         app.config['TESTING'] = True
@@ -26,6 +34,9 @@ class GameTests(unittest.TestCase):
         self.mcq = patch('backend.app.ai_agent.generate_mcq', return_value=copy.deepcopy(MCQ))
         self.job = patch('backend.app.ai_agent.generate_jo', return_value=copy.deepcopy(JOB))
         self.summary = patch('backend.app.ai_agent.generate_fs', return_value=copy.deepcopy(SUMMARY))
+        self.goals = self.enterContext(patch('backend.app.ai_agent.generate_goals', return_value={
+            'goals': ['singer', 'artist', 'mechanic', 'business owner']}))
+        self.goal_scenario = self.enterContext(patch('backend.app.ai_agent.generate_goal_scenario', side_effect=goal_scenario))
         self.mcq.start()
         self.job.start()
         self.summary.start()
@@ -39,6 +50,8 @@ class GameTests(unittest.TestCase):
         self.addCleanup(game_sessions.clear)
         self.addCleanup(game_locks.clear)
         self.game_id = self.client.post('/game/start', json={'firstName': 'Test', 'lastName': 'Player'}).get_json()['gameId']
+        # Most tests focus on later gameplay after the age-18 goal choice.
+        game_sessions[self.game_id]['goal'] = 'mechanic'
 
     def post(self, path, **data):
         return self.client.post(path, json={'gameId': self.game_id, **data})
@@ -177,7 +190,7 @@ class GameTests(unittest.TestCase):
     def test_expenses_can_produce_negative_balance(self):
         self.advance()
         result = self.post('/game/fast-forward', targetAge=18)
-        expenses = -45 * 18 ** 2 + 4000 * 18 - 30000
+        expenses = annual_expenses(18)
         self.assertEqual(result.json['playerState']['balance'], START_BALANCE - expenses)
         history = self.post('/game/history').json['transaction_history']
         self.assertEqual(history[0]['description'], 'Annual Living Expenses')
@@ -189,8 +202,8 @@ class GameTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         state = response.json['playerState']
         self.assertEqual(state['age'], 19)
-        expenses_18 = -45 * 18 ** 2 + 4000 * 18 - 30000
-        expenses_19 = -45 * 19 ** 2 + 4000 * 19 - 30000
+        expenses_18 = annual_expenses(18)
+        expenses_19 = annual_expenses(19)
         self.assertEqual(state['balance'], START_BALANCE + 3 * 12000 - expenses_18 - expenses_19)
         self.assertEqual(len(self.post('/game/history').json['transaction_history']), 5)
         self.assertEqual(self.deposit.call_count, 3)
@@ -233,6 +246,137 @@ class GameTests(unittest.TestCase):
             result = self.post('/game/fast-forward', targetAge=67)
         self.assertEqual(result.status_code, 503)
         self.assertEqual(self.post('/game/state').json['playerState']['age'], 16)
+
+    def test_goal_choice_and_progress_are_persistent(self):
+        started = self.client.post('/game/start', json={}).json
+        self.assertEqual(started['playerState']['name'], 'Jimmy')
+        self.assertIsNone(started['playerState']['goal'])
+        session = game_sessions[started['gameId']]
+        session['age'], session['started'] = 17, True
+        event = self.client.post('/game/advance-year', json={'gameId': started['gameId']}).json['nextEvent']
+        self.assertEqual(event['scenario_title'], 'A dream for the future')
+        self.assertEqual(len(event['choices']), 4)
+        singer = next(choice for choice in event['choices'] if choice.get('effect') == 'goal:singer')
+        selected = self.client.post('/decision/mcq', json={'gameId': started['gameId'], 'choice': singer}).json['playerState']
+        self.assertEqual(selected['goal'], 'singer')
+        self.assertEqual(selected['balance'], 1000)
+        session = game_sessions[started['gameId']]
+        session['age'], session['started'] = 19, True
+        event = self.client.post('/game/advance-year', json={'gameId': started['gameId']}).json['nextEvent']
+        self.assertIn('singer', event['scenario_description'])
+        state = self.client.post('/decision/mcq', json={'gameId': started['gameId'], 'choice': event['choices'][0]}).json['playerState']
+        self.assertEqual(state['goalProgress'], 1)
+
+    def test_fast_forward_cannot_skip_goal_choice(self):
+        game_id = self.client.post('/game/start', json={}).json['gameId']
+        self.assertEqual(self.client.post('/game/fast-forward', json={'gameId': game_id, 'targetAge': 19}).status_code, 400)
+        response = self.client.post('/game/fast-forward', json={'gameId': game_id, 'targetAge': 18})
+        self.assertEqual(response.json['nextEvent']['scenario_title'], 'A dream for the future')
+        self.assertEqual(self.client.post('/game/fast-forward', json={'gameId': game_id, 'targetAge': 19}).status_code, 400)
+
+    def test_custom_goal_is_validated_and_used_in_later_ai_scenarios(self):
+        game_id = self.client.post('/game/start', json={}).json['gameId']
+        self.assertEqual(self.client.post('/decision/mcq', json={'gameId': game_id, 'customGoal': 'open a bakery'}).status_code, 400)
+        response = self.client.post('/game/fast-forward', json={'gameId': game_id, 'targetAge': 18})
+        self.assertTrue(response.json['nextEvent']['allow_custom_goal'])
+        for invalid in (' ', '1' * 81, 'hello\nworld', '12345', None):
+            self.assertEqual(self.client.post('/decision/mcq', json={'gameId': game_id, 'customGoal': invalid}).status_code, 400)
+        chosen = self.client.post('/decision/mcq', json={'gameId': game_id, 'customGoal': ' open a bakery '})
+        self.assertEqual(chosen.json['playerState']['goal'], 'open a bakery')
+        self.assertEqual(self.client.post('/decision/mcq', json={'gameId': game_id, 'customGoal': 'other'}).status_code, 400)
+        session = game_sessions[game_id]
+        session['age'], session['started'] = 19, True
+        event = self.client.post('/game/advance-year', json={'gameId': game_id}).json['nextEvent']
+        self.assertIn('open a bakery', event['scenario_description'])
+        self.assertEqual(self.goal_scenario.call_args.args[2], 'open a bakery')
+        chosen = self.client.post('/decision/mcq', json={'gameId': game_id, 'choice': event['choices'][0]})
+        self.assertEqual(chosen.json['playerState']['goalProgress'], 1)
+
+    def test_invalid_generated_goal_scenario_does_not_advance(self):
+        session = game_sessions[self.game_id]
+        session['age'], session['started'] = 19, True
+        self.goal_scenario.return_value = {'error': 'unavailable'}
+        self.goal_scenario.side_effect = None
+        self.assertEqual(self.advance().status_code, 503)
+        self.assertEqual(game_sessions[self.game_id]['age'], 19)
+
+    def test_generated_goal_options_vary_and_invalid_response_allows_write_in(self):
+        first_id = self.client.post('/game/start', json={}).json['gameId']
+        second_id = self.client.post('/game/start', json={}).json['gameId']
+        self.goals.side_effect = [
+            {'goals': ['architect', 'chef', 'pilot', 'musician']},
+            {'goals': ['teacher', 'nurse', 'writer', 'electrician']},
+            {'goals': ['chef', 'chef', 'pilot', 'musician']},
+        ]
+        first = self.client.post('/game/fast-forward', json={'gameId': first_id, 'targetAge': 18}).json['nextEvent']
+        second = self.client.post('/game/fast-forward', json={'gameId': second_id, 'targetAge': 18}).json['nextEvent']
+        self.assertNotEqual(first['choices'], second['choices'])
+        self.assertNotIn('$0', first['choices'][0]['description'])
+        third_id = self.client.post('/game/start', json={}).json['gameId']
+        fallback = self.client.post('/game/fast-forward', json={'gameId': third_id, 'targetAge': 18})
+        self.assertEqual(fallback.status_code, 200)
+        self.assertEqual(fallback.json['nextEvent']['choices'], [])
+        self.assertTrue(fallback.json['nextEvent']['allow_custom_goal'])
+        self.assertEqual(self.client.post('/game/advance-year', json={'gameId': third_id}).status_code, 400)
+        chosen = self.client.post('/decision/mcq', json={'gameId': third_id, 'customGoal': 'open a bakery'})
+        self.assertEqual(chosen.json['playerState']['goal'], 'open a bakery')
+
+    def test_investment_buy_growth_and_sale_preserve_net_worth(self):
+        session = game_sessions[self.game_id]
+        session['age'], session['started'], session['balance'] = 20, True, 50000
+        event = self.advance().json['nextEvent']
+        before = self.post('/game/state').json['playerState']
+        state = self.post('/decision/mcq', choice=event['choices'][0]).json['playerState']
+        self.assertEqual(state['investments'], 1000)
+        self.assertEqual(state['netWorth'], before['netWorth'])
+        session = game_sessions[self.game_id]
+        session['age'] = 30
+        event = self.advance().json['nextEvent']
+        state = self.post('/game/state').json['playerState']
+        self.assertEqual(state['investments'], 960)
+        sale = next(choice for choice in event['choices'] if choice.get('effect') == 'sell_investments')
+        sold = self.post('/decision/mcq', choice=sale).json['playerState']
+        self.assertEqual(sold['investments'], 0)
+        self.assertEqual(sold['netWorth'], state['netWorth'])
+
+    def test_preparing_investment_year_does_not_move_money(self):
+        session = game_sessions[self.game_id]
+        session['age'], session['started'], session['balance'] = 20, True, 50000
+        self.assertEqual(self.post('/game/prepare-next').status_code, 200)
+        self.assertEqual(self.post('/game/state').json['playerState']['balance'], 50000)
+        self.assertEqual(self.post('/game/state').json['playerState']['investments'], 0)
+        self.withdrawal.assert_not_called()
+        event = self.advance().json['nextEvent']
+        self.assertEqual(event['scenario_title'], 'A chance to invest')
+        self.assertEqual(self.withdrawal.call_count, 1)  # annual living expenses only
+        self.post('/decision/mcq', choice=event['choices'][0])
+        self.assertEqual(self.withdrawal.call_count, 2)  # then the chosen investment
+
+    def test_ai_receives_goal_and_recent_scenarios(self):
+        self.advance()
+        self.post('/decision/job', choice=JOB['choices'][1])
+        with patch('backend.app.ai_agent.generate_mcq', return_value=copy.deepcopy(MCQ)) as generate:
+            self.advance()
+        context = generate.call_args.args[5]
+        self.assertTrue(any('mechanic' in item for item in context))
+        self.assertTrue(any('Your First Job' in item for item in context))
+
+    def test_marriage_gambling_and_early_retirement_change_state(self):
+        for age, effect, field, expected in [
+            (25, 'gamble', 'gamblingChoices', 1),
+            (28, 'marry', 'relationship', 'married'),
+            (55, 'retire', 'retired', True),
+        ]:
+            session = game_sessions[self.game_id]
+            session['age'], session['started'], session['pending_choices'] = age - 1, True, []
+            event = self.advance().json['nextEvent']
+            choice = next(item for item in event['choices'] if item.get('effect') == effect)
+            state = self.post('/decision/mcq', choice=choice).json['playerState']
+            self.assertEqual(state[field], expected)
+        self.assertEqual(state['income'], 0)
+        with patch('backend.app.ai_agent.generate_jo') as job_ai:
+            self.assertEqual(self.advance().status_code, 200)
+            job_ai.assert_not_called()
 
 
 if __name__ == '__main__':

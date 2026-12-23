@@ -14,9 +14,12 @@
     <div id="start-screen">
         <h1>Capital Quest</h1>
         <p>Meet Jimmy! He's 16 and just beginning his financial journey.</p>
-        <p>Help Jimmy make decisions about work, education, and money as he grows up. Your choices will shape his life all the way to retirement at age 67.</p>
+        <p>Help Jimmy make decisions about work, education, and money as he grows up. His journey ends at age 67, and he may have a chance to retire earlier.</p>
         <button id="start-button">Start Game</button>
         <p class="disclaimer">All trademarks are the property of their respective owners. Any resemblance to real people or events is coincidental.</p>
+        <div id="welcome-portrait" aria-hidden="true">
+            <video id="welcome-video" src="assets/videos/jimmy-welcome.mp4" autoplay loop muted playsinline></video>
+        </div>
     </div>
 
     <!-- The game stays hidden until the player starts; JavaScript fills in its content. -->
@@ -26,7 +29,9 @@
         <header id="status-bar">
             <div id="age-display">Age: 16</div>
             <div id="money-bar-container">
-                <span id="money-display"></span>
+                <div>Cash: <span id="money-display"></span></div>
+                <div>Net worth: <span id="net-worth-display">$0</span></div>
+                <div>Annual income: <span id="income-display">$0</span></div>
             </div>
         </header>
         <main>
@@ -57,14 +62,17 @@
 
         <!-- Optional controls for jumping ahead and inspecting past transactions. -->
         <footer id="utility-bar">
-            <div id="age-jump-section">
-                <label class="visually-hidden" for="jump-age-input">Jump to age</label>
-                <input type="number" id="jump-age-input" placeholder="Jump to Age" min="17" max="67">
-                <button id="jump-button">Fast Forward</button>
-            </div>
-            <div class="dropdown">
-                <button id="history-button" aria-expanded="false" aria-controls="history-dropdown">Transaction Log</button>
-                <ul id="history-dropdown" class="dropdown-content"></ul>
+            <button id="exit-button" type="button">Exit Game</button>
+            <div id="game-controls">
+                <div id="age-jump-section">
+                    <label class="visually-hidden" for="jump-age-input">Jump to age</label>
+                    <input type="number" id="jump-age-input" placeholder="Jump to Age" min="17" max="67">
+                    <button id="jump-button">Fast Forward</button>
+                </div>
+                <div class="dropdown">
+                    <button id="history-button" aria-expanded="false" aria-controls="history-dropdown">Transaction Log</button>
+                    <ul id="history-dropdown" class="dropdown-content"></ul>
+                </div>
             </div>
         </footer>
     </div>

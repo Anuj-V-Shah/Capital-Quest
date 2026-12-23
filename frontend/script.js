@@ -19,6 +19,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const bitmojiContainer = document.getElementById('bitmoji');
     const ageDisplay = document.getElementById('age-display');
     const moneyDisplay = document.getElementById('money-display');
+    const netWorthDisplay = document.getElementById('net-worth-display');
+    const incomeDisplay = document.getElementById('income-display');
     const scenarioTitle = document.getElementById('scenario-title');
     const storyText = document.getElementById('story-text');
     const choicesContainer = document.getElementById('choices-container');
@@ -29,6 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const historyDropdown = document.getElementById('history-dropdown');
     const jumpAgeInput = document.getElementById('jump-age-input');
     const jumpButton = document.getElementById('jump-button');
+    const exitButton = document.getElementById('exit-button');
 
     // Two animations for each stage of the player's life.
     const youngVideos = ['vid-young-arms-crossed', 'vid-young-thoughtful'];
@@ -77,6 +80,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const balance = Math.round(playerState.balance);
             moneyDisplay.textContent = `${balance < 0 ? '-' : ''}$${Math.abs(balance).toLocaleString()}`;
         }
+        const formatMoney = value => `${value < 0 ? '-' : ''}$${Math.abs(Math.round(value)).toLocaleString()}`;
+        if (typeof playerState.netWorth === 'number') netWorthDisplay.textContent = formatMoney(playerState.netWorth);
+        if (typeof playerState.income === 'number') incomeDisplay.textContent = formatMoney(playerState.income);
     }
 
     // Display an AI-generated scenario and create a button for each choice.
@@ -121,6 +127,36 @@ document.addEventListener('DOMContentLoaded', () => {
             choicesContainer.appendChild(button);
         });
 
+        if (event.allow_custom_goal) {
+            const form = document.createElement('form');
+            form.className = 'custom-goal-form';
+            const label = document.createElement('label');
+            label.htmlFor = 'custom-goal';
+            label.textContent = 'Or enter a goal of your own';
+            const input = document.createElement('input');
+            input.id = 'custom-goal';
+            input.type = 'text';
+            input.placeholder = 'e.g. open a bakery';
+            input.maxLength = 80;
+            input.required = true;
+            const submit = document.createElement('button');
+            submit.type = 'submit';
+            submit.textContent = 'Choose this goal';
+            form.appendChild(label);
+            form.appendChild(input);
+            form.appendChild(submit);
+            form.addEventListener('submit', event => {
+                event.preventDefault();
+                const goal = input.value.trim();
+                if (!goal) {
+                    input.focus();
+                    return;
+                }
+                return handleChoiceClick(null, goal);
+            });
+            choicesContainer.appendChild(form);
+        }
+
         choicesContainer.classList.remove('hidden');
         nextYearContainer.classList.add('hidden');
 
@@ -140,6 +176,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // EVENT LISTENERS AND HANDLERS
+    // Return to the welcome screen and discard the current browser session.
+    exitButton.addEventListener('click', () => window.location.reload());
+
     // Prepare the next scenario in the background after the current choice is saved.
     async function prepareNextYear() {
         try {
@@ -155,20 +194,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Send the selected choice to the financial-decision or job endpoint.
-    async function handleChoiceClick(choice) {
+    async function handleChoiceClick(choice, customGoal = null) {
         showLoader();
-        const endpoint = choice.financial_impact.hasOwnProperty('action') ? '/decision/mcq' : '/decision/job';
+        const endpoint = customGoal !== null || choice.financial_impact.hasOwnProperty('action') ? '/decision/mcq' : '/decision/job';
 
         try {
             const response = await fetch(`${API_BASE_URL}${endpoint}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ gameId, choice })
+                body: JSON.stringify(customGoal !== null ? { gameId, customGoal } : { gameId, choice })
             });
             const data = await response.json();
             if (!response.ok || data.error) throw new Error(data.error || `Server error: ${response.status}`);
             scenarioTitle.textContent = "Decision Made";
-            storyText.textContent = `You decided: ${choice.description}`;
+            storyText.textContent = `You decided: ${customGoal !== null ? customGoal : choice.description}`;
             if (data.playerState) {
                 updateStatusUI(data.playerState);
             }

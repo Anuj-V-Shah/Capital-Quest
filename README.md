@@ -153,6 +153,20 @@ From the project root, run `python -m unittest discover -s test -v`. The tests u
 
 ## Simulation & Analysis
 
+In the playable game, choose a suggested long-term goal for Jimmy or enter your
+own when he turns 18. Gemini uses that goal to generate later decisions. His
+choices can build goal steps, and later years include investment, gambling,
+relationship, and early-retirement decisions. Early retirement stops salary
+but the game continues to age 67. Fast-forward skips intervening decisions, but
+players must choose a goal at age 18 before jumping past it.
+
+Cash, annual income, investments, and modeled net worth are shown separately.
+The simulated fund alternates between +8% and -4% per year; these are fixed
+game rules, not real stock returns. Net worth is cash plus the simulated fund:
+the game does not separately model property, loans, or other assets and debts.
+Nessie records the cash transfers; fund values are stored in the game session.
+Game sessions are in memory and do not survive a server restart.
+
 The `scripts/simulation.py` script enables automated gameplay for research purposes:
 
 ```bash

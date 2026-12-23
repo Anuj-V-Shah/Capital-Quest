@@ -90,7 +90,7 @@ source .venv/bin/activate
 # Start the Flask server from the project root
 python -m backend.app
 
-# Server will run on http://localhost:5000
+# Server will run on http://localhost:5001
 ```
 
 ### 5. Open the Game
@@ -124,7 +124,7 @@ python -m http.server 8000 --directory frontend
 
 ### Age Progression
 - **Start**: Age 16 with $10,000 starting balance
-- **Adult Life** (18-66): Annual expenses automatically deducted based on quadratic formula
+- **Adult Life** (18-66): While Jimmy lives with his parents through age 22, his living contribution begins at $6,000 at age 18 and rises by 2.5% annually. From age 23, recurring essentials use an illustrative shared-housing budget, increased by the same inflation assumption
 - **Retirement**: Age 67 triggers game over and final analysis
 
 ### Event Types
@@ -158,9 +158,9 @@ own when he turns 18. Gemini uses that goal to generate later decisions. His
 choices can build goal steps, and later years include investment, gambling,
 relationship, and early-retirement decisions. Early retirement stops salary
 but the game continues to age 67. Fast-forward skips intervening decisions, but
-players must choose a goal at age 18 before jumping past it.
+players must choose a goal and a college path at age 18 before jumping past it. After choosing a goal, continue to the college decision without advancing a year. At 19, Jimmy can choose a one-year internship that temporarily replaces his current job; it is only recorded as completed after that year. At 22, a general trainee position is offered without assuming specialist credentials. Community college costs $4,800 annually for two years; a four-year college costs $6,930 annually for four years. These simplified tuition amounts exclude fees, aid, loans, and changes to work hours; completion is recorded after the modeled years, without an automatic salary increase.
 
-Cash, annual income, investments, and modeled net worth are shown separately.
+Annual income and modeled net worth are displayed; available cash is shown when entering an investment or gambling amount.
 The simulated fund alternates between +8% and -4% per year; these are fixed
 game rules, not real stock returns. Net worth is cash plus the simulated fund:
 the game does not separately model property, loans, or other assets and debts.
@@ -210,16 +210,15 @@ python -m scripts.simulation --runs 15 --mode offline
 ## Configuration Constants
 
 ```python
-PORT = 5000              # Flask server port
+PORT = 5001              # Flask server port
 START_BALANCE = 10000    # Initial checking balance
 START_AGE = 16          # Game start age
 END_AGE = 67            # Retirement age
 ```
 
-Expense formula (age 18+):
-```python
-annual_expenses = -45 * age² + 4000 * age - 30000
-```
+From age 23, the game assumes a shared home and an illustrative baseline of $26,400 per year for recurring essentials: $14,400 for housing and utilities, $4,800 for food, $3,600 for transportation, $2,400 for health, and $1,200 for other essentials. These are game assumptions, not local survey estimates. They do not adjust to income, household size, or actual housing choices; they exclude taxes and may overlap with some scenario spending. The game applies an assumed 2.5% inflation per year from age 18; this is a projection, not a forecast. Actual costs can be higher; the [MIT living wage calculator for Nassau County](https://livingwage.mit.edu/counties/36059) estimates basic costs for an adult supporting themselves. Before age 18, living expenses are assumed to be covered by family. Ages 18–22 use an illustrative $6,000 annual family contribution at age 18, increasing 2.5% per year; this amount is a game assumption, not a survey estimate. The college tuition examples use [CUNY resident tuition](https://www.cuny.edu/admissions/undergraduate/tuition/).
+
+Wedding choices use illustrative player shares of $15,000 and $35,000; actual costs vary. [The Knot's NYC estimate](https://www.theknot.com/content/average-wedding-cost-nyc) is a benchmark for a full wedding, not a required price. The Atlantic City roulette popup uses a simplified 36-number wheel with no green zero. A red or black bet has a 50% chance and pays 1:1; a single-number bet has a 1-in-36 chance and pays 35:1. Winnings are net profits. Real roulette has green pockets and a house edge. Investments are limited to available cash and use the simulated returns described above.
 
 ## Known Issues & Considerations
 

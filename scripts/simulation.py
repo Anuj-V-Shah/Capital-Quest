@@ -16,9 +16,9 @@ AI-generated scenarios (questions) fall into financial and life topics:
 
 Usage examples:
   python -m scripts.simulation --runs 10                 # Auto-detects mode (server/offline)
-  python -m scripts.simulation --runs 50 --mode server   # Uses Flask at http://localhost:5000
+  python -m scripts.simulation --runs 50 --mode server   # Uses Flask at http://localhost:5001
   python -m scripts.simulation --runs 20 --mode offline  # Calls ai_agent directly without server
-  python -m scripts.simulation --base-url http://localhost:5000 --runs 5
+  python -m scripts.simulation --base-url http://localhost:5001 --runs 5
 
 Notes:
 - Server mode expects the Flask app (python -m backend.app) to be running locally.
@@ -321,7 +321,7 @@ def aggregate_counts(all_events: List[Dict[str, Any]]) -> Dict[str, int]:
 def main():
     parser = argparse.ArgumentParser(description="Run FinLife simulations and count AI question topics.")
     parser.add_argument("--runs", type=int, default=10, help="Number of simulation runs")
-    parser.add_argument("--base-url", type=str, default="http://localhost:5000", help="FinLife server base URL")
+    parser.add_argument("--base-url", type=str, default="http://localhost:5001", help="FinLife server base URL")
     parser.add_argument("--mode", choices=["auto", "server", "offline"], default="auto", help="Run mode")
     args = parser.parse_args()
     if args.runs < 1:

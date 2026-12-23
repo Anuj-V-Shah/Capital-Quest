@@ -13,7 +13,7 @@
     <!-- Introduce the character before starting the game. -->
     <div id="start-screen">
         <h1>Capital Quest</h1>
-        <p>Meet Jimmy! He's 16 and just beginning his financial journey.</p>
+        <p>Meet Jimmy! He’s a 16-year-old from Long Island, New York, just beginning his financial journey.</p>
         <p>Help Jimmy make decisions about work, education, and money as he grows up. His journey ends at age 67, and he may have a chance to retire earlier.</p>
         <button id="start-button">Start Game</button>
         <p class="disclaimer">All trademarks are the property of their respective owners. Any resemblance to real people or events is coincidental.</p>
@@ -29,7 +29,6 @@
         <header id="status-bar">
             <div id="age-display">Age: 16</div>
             <div id="money-bar-container">
-                <div>Cash: <span id="money-display"></span></div>
                 <div>Net worth: <span id="net-worth-display">$0</span></div>
                 <div>Annual income: <span id="income-display">$0</span></div>
             </div>
@@ -75,6 +74,40 @@
                 </div>
             </div>
         </footer>
+    </div>
+</div>
+
+<!-- The casino choice opens the betting form and the resulting spin. -->
+<div id="roulette-modal" class="hidden" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="roulette-title" aria-describedby="roulette-result">
+    <div class="modal-content roulette-content">
+        <h2 id="roulette-title">Atlantic City Roulette</h2>
+        <div class="roulette-stage" aria-hidden="true">
+            <div class="roulette-pointer"></div>
+            <img id="roulette-wheel" class="roulette-wheel" src="assets/images/roulette-wheel.svg" alt="">
+        </div>
+        <form id="roulette-form" class="roulette-form">
+            <p id="roulette-cash"></p>
+            <label for="roulette-amount">Amount to bet ($)</label>
+            <input id="roulette-amount" type="number" min="1" step="1" required placeholder="Enter amount">
+            <label for="roulette-selection">Bet on</label>
+            <select id="roulette-selection" required>
+                <option value="">Choose a bet</option>
+                <option value="red">Red (1:1)</option>
+                <option value="black">Black (1:1)</option>
+                <option value="number">A number, 1–36 (35:1)</option>
+            </select>
+            <div id="roulette-number-field" class="hidden">
+                <label for="roulette-number">Number</label>
+                <input id="roulette-number" type="number" min="1" max="36" step="1" placeholder="1–36">
+            </div>
+            <p class="roulette-odds">36 pockets, no green zero: color wins 1:1; a number wins 35:1.</p>
+            <div class="roulette-actions">
+                <button id="roulette-cancel" type="button">Back</button>
+                <button id="roulette-spin" type="submit">Place bet &amp; spin</button>
+            </div>
+        </form>
+        <p id="roulette-result" class="hidden" role="status" aria-live="polite"></p>
+        <button id="roulette-continue" class="hidden" type="button" disabled>Continue</button>
     </div>
 </div>
 

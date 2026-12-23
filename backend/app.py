@@ -1,4 +1,6 @@
 import copy
+import random
+import secrets
 import uuid
 from datetime import date
 from functools import wraps
@@ -18,10 +20,11 @@ frontend_dir = Path(__file__).resolve().parent.parent / 'frontend'
 app = Flask(__name__, static_folder=str(frontend_dir), static_url_path='')
 CORS(app)
 
-PORT = 5000
+PORT = 5001
 START_BALANCE = 10000
 START_AGE = 16
 END_AGE = 67
+ROULETTE_NUMBERS = (32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26)
 THEMES = ('developing a hobby or career goal', 'managing an unexpected expense',
           'education or training', 'saving for a future goal',
           'a family or relationship decision', 'weighing financial risk',
@@ -61,7 +64,8 @@ def public_state(session):
         'goalProgress': session['goal_progress'],
         'netWorth': session['balance'] + session['investments'],
         'relationship': session['relationship'], 'retired': session['retired'],
-        'gamblingChoices': session['gambling_choices'],
+        'gamblingChoices': session['gambling_choices'], 'education': session.get('education', 'no college'),
+        'internshipCompleted': session.get('internship_completed', False),
     }
 
 
@@ -77,14 +81,14 @@ def add_transaction(session, kind, amount, description):
 
 
 def annual_expenses(age):
-    """Simplified annual living costs for the game's US-style setting."""
+    """Illustrative recurring costs, with shared housing after leaving home."""
     if age < 18:
         return 0
-    if age < 22:
-        return 9000
-    if age < 30:
-        return 18000
-    return 24000
+    # At 18–22: contribution toward living with family. From 23: a modest
+    # shared-home budget in baseline dollars: housing/utilities $14,400, food
+    # $4,800, transport $3,600, health $2,400, and other essentials $1,200.
+    baseline = 6000 if age <= 22 else 26400
+    return round(baseline * 1.025 ** (age - 18))
 
 
 def apply_year(session):
@@ -95,10 +99,21 @@ def apply_year(session):
     if session['investments']:
         rate = 0.08 if session['age'] % 2 == 0 else -0.04
         session['investments'] = round(session['investments'] * (1 + rate))
+    if session.get('college_end_age') and session['age'] == session['college_end_age']:
+        session['life_events'].append('Completed the selected college program')
+        session['college_end_age'] = None
+        session['education'] = 'completed ' + session['education']
+    if session.get('college_end_age') and session['age'] < session['college_end_age']:
+        add_transaction(session, 'withdrawal', session['college_annual_tuition'], 'Annual College Tuition')
     if session['income'] > 0:
         add_transaction(session, 'deposit', session['income'], session['jobTitle'] + ' Annual Salary')
+    if session.get('internship_end_age') == session['age']:
+        session['internship_completed'] = True
+        session['life_events'].append('Completed a one-year entry-level internship')
+        session['jobTitle'], session['income'] = session['internship_previous_job']
+        session['internship_end_age'] = None
+        session['internship_previous_job'] = None
     if session['age'] >= 18:
-        age = session['age']
         expenses = annual_expenses(session['age'])
         add_transaction(session, 'withdrawal', expenses, 'Annual Living Expenses')
 
@@ -171,57 +186,93 @@ def special_event(session):
     if age == 18 and not session['goal']:
         result = ai_agent.generate_goals(session['name'], session['life_events'])
         goals = result.get('goals') if isinstance(result, dict) else None
-        if (not isinstance(goals, list) or len(goals) != 4 or
+        if (not isinstance(goals, list) or len(goals) != 2 or
             any(not isinstance(goal, str) or not goal.strip() or len(goal.strip()) > 60 or
                 any(char in goal for char in '\r\n') for goal in goals)):
             goals = []
         else:
             goals = [goal.strip() for goal in goals]
-        if len({goal.casefold() for goal in goals}) != 4:
-            goals = []
+        if len({goal.casefold() for goal in goals}) != 2:
+            # Keep both parental suggestions available during an AI outage.
+            goals = random.sample(('teacher', 'electrician', 'nurse', 'chef',
+                                   'architect', 'software developer', 'mechanic', 'artist'), 2)
         return {'scenario_title': 'A dream for the future',
-                'scenario_description': f'{session["name"]} is thinking about the future. What would he like to become?',
+                'scenario_description': f'{session["name"]} is thinking about the future. His parents each have a dream for him, but he can choose his own path.',
                 'allow_custom_goal': True,
-                'choices': [choice(f'Pursue a future as: {goal}', effect=f'goal:{goal}') for goal in goals]}
+                'choices': [choice(f'{parent}’s dream: {goal}', effect=f'goal:{goal}')
+                            for parent, goal in zip(('Dad', 'Mom'), goals)]}
+    if age == 18 and session['goal'] and not session.get('college_decided', False):
+        return {'scenario_title': 'A path after high school',
+                'scenario_description': 'Jimmy lives with his parents and can choose college or another path. Tuition is charged each year, with no financial aid or loans modeled. His current job and income stay unchanged.',
+                'choices': [
+                    choice('Attend community college for two years: $4,800 tuition per year. (-$4,800 now)', 'WITHDRAWAL', 4800, 'college:community'),
+                    choice('Attend a public four-year college: $6,930 tuition per year. (-$6,930 now)', 'WITHDRAWAL', 6930, 'college:four_year'),
+                    choice('Skip college for now. (+$0)', effect='college:skip')]}
+    if age == 19 and session['goal']:
+        return {'scenario_title': 'A chance to gain experience',
+                'scenario_description': f"{session['name']} can try a one-year entry-level internship related to his goal. It replaces his current job for that year; afterward he returns to his previous job and pay. The internship does not guarantee a future offer.",
+                'choices': [
+                    {'description': 'Accept the one-year internship. (Income: $18,000 for the year)',
+                     'financial_impact': {'income': 18000, 'title': 'Entry-level Intern'}, 'effect': 'start_internship'},
+                    {'description': f"Decline and keep your current job. (Income: ${session['income']:,} per year)",
+                     'financial_impact': {'income': session['income'], 'title': session['jobTitle']}}]}
+    if age == 22 and not session['retired']:
+        return {'scenario_title': 'A first step in the workplace',
+                'scenario_description': f"{session['name']} is offered an entry-level trainee position with on-the-job training. The role does not require prior specialist experience.",
+                'choices': [
+                    {'description': 'Accept the trainee position. (Income: $38,000 per year)',
+                     'financial_impact': {'income': 38000, 'title': 'Entry-level Trainee'}},
+                    {'description': f"Keep your current job. (Income: ${session['income']:,} per year)",
+                     'financial_impact': {'income': session['income'], 'title': session['jobTitle']}}]}
     if age in (20, 23, 27, 32, 36) and session['goal']:
-        context = session['life_events'] + [f"Recent scenario titles: {session['recent_titles'][-8:]}"]
-        event = ai_agent.generate_goal_scenario(session['name'], age, session['goal'],
-                                                session['balance'], session['income'], context)
-        if (not valid_scenario(event) or len(event['choices']) != 3 or
-            any(type(item.get('advances_goal')) is not bool or
-                'action' not in item['financial_impact'] for item in event['choices']) or
-            not any(item['advances_goal'] for item in event['choices'])):
-            return {'error': 'Could not generate a goal scenario. Please try again.'}
+        context = session['life_events'] + [f"Recent scenarios (avoid repeating their situations): {session.get('recent_scenarios', [])[-12:]}"]
+        # Retry one malformed response; generation has no side effects on the game.
+        for attempt in range(2):
+            event = ai_agent.generate_goal_scenario(session['name'], age, session['goal'],
+                                                    session['balance'], session['income'], context)
+            if isinstance(event, dict) and event.get('error'):
+                return event
+            if (valid_scenario(event) and len(event['choices']) == 3 and
+                all(type(item.get('advances_goal')) is bool and
+                    'action' in item['financial_impact'] for item in event['choices']) and
+                any(item['advances_goal'] for item in event['choices'])):
+                break
+        else:
+            return {'error': 'The generated goal scenario was incomplete. Your game has not advanced; please try again.'}
         for item in event['choices']:
+            item.pop('custom_amount', None)
             item['effect'] = 'goal_progress' if item.pop('advances_goal') else 'none'
         event.pop('allow_custom_goal', None)
         return event
     if age in (21, 31, 41, 51, 61):
-        amount = min(1000, max(0, int(session['balance'])))
         choices = []
-        if amount:
-            choices.append(choice(f'Invest ${amount:,} in a simulated stock fund. (-${amount:,})', 'WITHDRAWAL', amount, 'invest'))
+        if session['balance'] >= 1:
+            invest = choice('Invest an amount in a simulated stock fund.', 'WITHDRAWAL', 0, 'invest')
+            invest['custom_amount'] = True
+            choices.append(invest)
         if session['investments']:
             value = session['investments']
             choices.append(choice(f'Sell your fund for its current value of ${value:,}. (+${value:,})', 'DEPOSIT', value, 'sell_investments'))
         choices.append(choice('Leave your money as it is. (+$0)', effect='none'))
-        return {'scenario_title': 'A chance to invest', 'scenario_description':
-                'A simulated stock fund could gain or lose value. This game uses a simplified alternating return, not real stock prices. You can sell at a later investment opportunity.', 'choices': choices}
-    if age == 25:
-        return {'scenario_title': 'A night out', 'scenario_description':
-                'Friends invite you to gamble. Repeated betting can become an expensive habit, and there is no guaranteed win.', 'choices': [
-                    choice('Spend $100 gambling. (-$100)', 'WITHDRAWAL', 100, 'gamble'),
-                    choice('Choose a free activity instead. (+$0)', effect='none')]}
+        description = ('Choose how much cash to invest. This simulated fund can gain or lose value; you can sell at a later opportunity.'
+                       if session['balance'] >= 1 else
+                       'Your cash balance is zero or below, so you have no cash available to invest. You can invest at a future opportunity when you have cash.')
+        return {'scenario_title': 'A chance to invest', 'scenario_description': description, 'choices': choices}
+    if age == 25 or (age == 35 and session['gambling_choices']):
+        gamble = choice('Choose an amount to gamble.', 'WITHDRAWAL', 0, 'gamble')
+        gamble['custom_amount'] = True
+        choices = [gamble] if session['balance'] >= 1 else []
+        choices.append(choice('Choose a free activity instead. (+$0)', effect='stop_gambling'))
+        description = ('Friends invite you to a casino in Atlantic City. Choose a color or number in the roulette popup. The simplified wheel has 36 numbers and no green pockets. Color pays 1:1; a single number pays 35:1.'
+                       if session['balance'] >= 1 else
+                       'Friends invite you to a casino in Atlantic City, but your cash balance is zero or below. You have no cash available to bet.')
+        return {'scenario_title': 'A gambling decision', 'scenario_description': description, 'choices': choices}
     if age == 28:
         return {'scenario_title': 'A relationship decision', 'scenario_description':
-                'Jimmy and his partner discuss marriage and the cost of a celebration. Staying unmarried is also a valid choice.', 'choices': [
-                    choice('Get married with a modest $500 celebration. (-$500)', 'WITHDRAWAL', 500, 'marry'),
+                f'{session["name"]} and his partner discuss marriage and the cost of a celebration.', 'choices': [
+                    choice('Have a small wedding; your share costs $15,000. (-$15,000)', 'WITHDRAWAL', 15000, 'marry'),
+                    choice('Have a larger wedding; your share costs $35,000. (-$35,000)', 'WITHDRAWAL', 35000, 'marry'),
                     choice('Stay unmarried for now. (+$0)', effect='none')]}
-    if age == 35 and session['gambling_choices']:
-        return {'scenario_title': 'Reconsidering gambling', 'scenario_description':
-                'Jimmy remembers his earlier gambling. He can stop or spend more; repeated losses can affect his goals.', 'choices': [
-                    choice('Spend another $100 gambling. (-$100)', 'WITHDRAWAL', 100, 'gamble'),
-                    choice('Stop gambling and seek support if needed. (+$0)', effect='stop_gambling')]}
     if age == 55 and not session['retired']:
         return {'scenario_title': 'Consider early retirement', 'scenario_description':
                 'Jimmy can retire now, but his salary will stop. Living expenses continue, so consider his savings and investments.', 'choices': [
@@ -241,7 +292,8 @@ def generate_event(session):
     context = session['life_events'] + [
         f"Long-term goal: {session['goal'] or 'not chosen yet'}; goal steps completed: {session['goal_progress']}. Relationship: {session['relationship']}.",
         f"Retired: {session['retired']}. Investments: ${session['investments']}. Gambling choices: {session['gambling_choices']}.",
-        f"Recent scenario titles to avoid repeating: {session['recent_titles'][-8:]}",
+        f"Education: {session.get('education', 'no college')}. Internship completed: {session.get('internship_completed', False)}.",
+        f"Recent scenarios to avoid repeating in substance: {session.get('recent_scenarios', [])[-12:]}",
         'Keep choices realistic, age-appropriate, and connected to past decisions. Do not invent a spouse, assets, debts, or a new job.',
     ]
     if not session['retired'] and ((age < 30 and age % 3 == 1) or (age >= 30 and age % 5 == 0)):
@@ -255,6 +307,7 @@ def generate_event(session):
         for choice in event.get('choices', []):
             if isinstance(choice, dict):
                 choice.pop('effect', None)
+                choice.pop('custom_amount', None)
     return event
 
 
@@ -284,6 +337,7 @@ def finish_or_event(game_id, candidate, prepared=None):
     candidate['pending_choices'] = scenario['choices']
     candidate['pending_goal'] = scenario.get('allow_custom_goal') is True
     candidate['recent_titles'].append(scenario['scenario_title'])
+    candidate.setdefault('recent_scenarios', []).append(f"{scenario['scenario_title']}: {scenario['scenario_description']}")
     candidate['prepared'] = None
     game_sessions[game_id] = candidate
     return jsonify({'gameOver': False, 'playerState': public_state(candidate), 'nextEvent': scenario})
@@ -341,7 +395,9 @@ def start_game():
         'currentDate': date(date.today().year, 1, 1), 'balance': START_BALANCE,
         'income': 0, 'jobTitle': 'Unemployed', 'life_events': [],
         'goal': None, 'goal_progress': 0, 'investments': 0, 'relationship': 'unmarried',
-        'retired': False, 'gambling_choices': 0, 'recent_titles': [],
+        'college_decided': False, 'education': 'no college', 'college_end_age': None, 'college_annual_tuition': 0,
+        'internship_completed': False, 'internship_end_age': None, 'internship_previous_job': None,
+        'retired': False, 'gambling_choices': 0, 'recent_titles': [], 'recent_scenarios': [],
         'transactions': [], 'started': False, 'pending_choices': [], 'pending_goal': False,
         'accountId': account_id, 'banking_blocked': False, 'prepared': None,
     }
@@ -369,7 +425,8 @@ def advance_year():
         return jsonify({'error': 'Choose an option before advancing.'}), 400
     candidate = copy.deepcopy(session)
     prepared = candidate.pop('prepared', None)
-    if candidate['started']:
+    college_next = candidate['age'] == 18 and candidate['goal'] is not None and not candidate.get('college_decided', False)
+    if candidate['started'] and not college_next:
         apply_year(candidate)
     candidate['started'] = True
     if prepared is not None and prepared['age'] == candidate['age']:
@@ -393,7 +450,9 @@ def prepare_next():
 
     candidate = copy.deepcopy(session)
     candidate['prepared'] = None
-    apply_year(candidate)
+    college_next = candidate['age'] == 18 and candidate['goal'] is not None and not candidate.get('college_decided', False)
+    if not college_next:
+        apply_year(candidate)
     if candidate['age'] >= END_AGE:
         content = retirement_summary(candidate)
         if not isinstance(content, dict) or not all(isinstance(content.get(k), str) for k in ('persona_title', 'summary', 'best_decision', 'worst_decision')):
@@ -431,6 +490,36 @@ def make_decision():
     # All other choices must exactly match a choice generated by the server.
     elif choice not in session['pending_choices']:
         return jsonify({'error': 'This choice is not available or has already been used.'}), 400
+    roulette_result = None
+    if choice.get('custom_amount'):
+        amount = data.get('amount')
+        if (request.path != '/decision/mcq' or type(amount) is not int or
+                amount < 1 or amount > max(0, int(session['balance']))):
+            return jsonify({'error': 'Enter a whole-dollar amount between $1 and your available cash.'}), 400
+        choice = copy.deepcopy(choice)
+        effect = choice['effect']
+        if effect == 'gamble':
+            selected_color = data.get('color')
+            selected_number = data.get('number')
+            color_bet = selected_color in ('red', 'black') and selected_number is None
+            number_bet = selected_color is None and type(selected_number) is int and 1 <= selected_number <= 36
+            if not (color_bet or number_bet):
+                return jsonify({'error': 'Choose red, black, or one number from 1 to 36.'}), 400
+            landed_number = secrets.choice(ROULETTE_NUMBERS)
+            landed_index = ROULETTE_NUMBERS.index(landed_number)
+            landed_color = 'red' if landed_index % 2 == 0 else 'black'
+            won = selected_color == landed_color if color_bet else selected_number == landed_number
+            profit = amount * (35 if number_bet else 1) if won else -amount
+            roulette_result = {'bet': amount, 'selectedColor': selected_color, 'selectedNumber': selected_number,
+                               'landedNumber': landed_number, 'landedColor': landed_color, 'won': won, 'profit': profit}
+            choice['financial_impact']['action'] = 'DEPOSIT' if won else 'WITHDRAWAL'
+            selection = selected_color if color_bet else f'number {selected_number}'
+            description = f"{'Won' if won else 'Lost'} ${abs(profit):,} on roulette (bet {selection}, landed {landed_number} {landed_color})"
+        else:
+            description = f'Invested ${amount:,}'
+        choice['description'] = description
+        choice['financial_impact']['amount'] = abs(profit) if effect == 'gamble' else amount
+        choice['financial_impact']['description'] = description
     impact = choice['financial_impact']
     is_mcq = 'action' in impact
     if (request.path == '/decision/mcq') != is_mcq:
@@ -455,6 +544,13 @@ def make_decision():
         # The choice must match a server-generated pending choice above.
         elif isinstance(effect, str) and effect.startswith('goal:'):
             candidate['goal'] = effect[5:]
+        elif isinstance(effect, str) and effect.startswith('college:'):
+            candidate['college_decided'] = True
+            program = effect.split(':', 1)[1]
+            if program != 'skip':
+                candidate['education'] = 'community college' if program == 'community' else 'four-year college'
+                candidate['college_end_age'] = 20 if program == 'community' else 22
+                candidate['college_annual_tuition'] = impact['amount']
         elif effect == 'retire':
             candidate['retired'] = True
             candidate['income'] = 0
@@ -463,17 +559,22 @@ def make_decision():
             sync_new_transactions(session, candidate)
         except api_client.NessieError:
             return banking_failure(session)
-        for key in ('transactions', 'balance', 'investments', 'relationship', 'gambling_choices', 'goal', 'goal_progress', 'retired', 'income', 'jobTitle'):
+        for key in ('transactions', 'balance', 'investments', 'relationship', 'gambling_choices', 'goal', 'goal_progress', 'retired', 'income', 'jobTitle', 'college_decided', 'education', 'college_end_age', 'college_annual_tuition'):
             session[key] = candidate[key]
         session['life_events'].append(impact['description'])
     else:
+        if choice.get('effect') == 'start_internship':
+            session['internship_previous_job'] = (session['jobTitle'], session['income'])
+            session['internship_end_age'] = session['age'] + 1
         session['income'] = impact['income']
         session['jobTitle'] = impact['title']
         session['life_events'].append(choice['description'])
     session['pending_choices'] = []
     session['pending_goal'] = False
     session['prepared'] = None
-    return jsonify({'message': 'Decision processed.', 'playerState': public_state(session)})
+    return jsonify({'message': 'Decision processed.', 'playerState': public_state(session),
+                    'rouletteResult': roulette_result,
+                    'nextDecision': 'college' if session['age'] == 18 and session['goal'] and not session.get('college_decided', False) else None})
 
 
 @app.route('/game/fast-forward', methods=['POST'])
@@ -489,6 +590,8 @@ def fast_forward():
         return jsonify({'error': f"Target age must be between {session['age'] + 1} and {END_AGE}."}), 400
     if session['goal'] is None and target_age > 18:
         return jsonify({'error': 'Choose Jimmy’s goal at age 18 before jumping further ahead.'}), 400
+    if session['age'] == 18 and session['goal'] and not session.get('college_decided', False):
+        return jsonify({'error': 'Choose a college path at age 18 before jumping ahead.'}), 400
     candidate = copy.deepcopy(session)
     candidate['prepared'] = None
     candidate['pending_choices'] = []  # Fast-forward intentionally skips the current event.

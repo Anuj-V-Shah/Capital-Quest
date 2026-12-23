@@ -1,9 +1,25 @@
 // Wait until the HTML is ready before looking up elements or attaching listeners.
 document.addEventListener('DOMContentLoaded', () => {
-    // Use the local Flask server for file/port 8000 previews; otherwise use this site’s origin.
-    const API_BASE_URL = (location.protocol === 'file:' || location.port === '8000')
-        ? 'http://127.0.0.1:5000'
+    // Use Flask for local static previews; production and Flask-served pages use their origin.
+    const isLocalPreview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) &&
+        ['8000', '5500'].includes(location.port);
+    const API_BASE_URL = (location.protocol === 'file:' || isLocalPreview)
+        ? 'http://127.0.0.1:5001'
         : location.origin;
+    async function readResponse(response) {
+        let data;
+        try {
+            data = await response.json();
+        } catch (error) {
+            throw new Error(`The server returned an invalid or empty response (HTTP ${response.status}). Check that the Flask backend is running.`);
+        }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            throw new Error(`The server returned an invalid response (HTTP ${response.status}).`);
+        }
+        if (!response.ok || data.error) throw new Error(data.error || `Server error: ${response.status}`);
+        return data;
+    }
+
     // Keep the current session and its latest data available to the UI handlers.
     let gameId = null;
     let currentPlayerState = {};
@@ -18,7 +34,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const splitContainer = document.getElementById('split-container');
     const bitmojiContainer = document.getElementById('bitmoji');
     const ageDisplay = document.getElementById('age-display');
-    const moneyDisplay = document.getElementById('money-display');
     const netWorthDisplay = document.getElementById('net-worth-display');
     const incomeDisplay = document.getElementById('income-display');
     const scenarioTitle = document.getElementById('scenario-title');
@@ -27,6 +42,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const nextYearContainer = document.getElementById('next-year-container');
     const nextYearButton = document.getElementById('next-year-button');
     const scorecardModal = document.getElementById('scorecard-modal');
+    const rouletteModal = document.getElementById('roulette-modal');
+    const rouletteWheel = document.getElementById('roulette-wheel');
+    const rouletteResult = document.getElementById('roulette-result');
+    const rouletteContinue = document.getElementById('roulette-continue');
+    const rouletteForm = document.getElementById('roulette-form');
+    const rouletteCash = document.getElementById('roulette-cash');
+    const rouletteAmount = document.getElementById('roulette-amount');
+    const rouletteSelection = document.getElementById('roulette-selection');
+    const rouletteNumberField = document.getElementById('roulette-number-field');
+    const rouletteNumber = document.getElementById('roulette-number');
+    const rouletteCancel = document.getElementById('roulette-cancel');
+    const rouletteSpin = document.getElementById('roulette-spin');
+    const rouletteNumbers = [32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
+    let rouletteChoice = null;
     const historyButton = document.getElementById('history-button');
     const historyDropdown = document.getElementById('history-dropdown');
     const jumpAgeInput = document.getElementById('jump-age-input');
@@ -69,16 +98,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- CORE GAME FUNCTIONS ---
-    // Reflect the backend’s latest age and balance in the status bar.
+    // Reflect the backend’s latest age and finances in the status bar.
     function updateStatusUI(playerState) {
         if (!playerState) return;
         currentPlayerState = playerState;
         if (playerState.age) {
             ageDisplay.textContent = `Age: ${playerState.age}`;
-        }
-        if (playerState.hasOwnProperty('balance')) {
-            const balance = Math.round(playerState.balance);
-            moneyDisplay.textContent = `${balance < 0 ? '-' : ''}$${Math.abs(balance).toLocaleString()}`;
         }
         const formatMoney = value => `${value < 0 ? '-' : ''}$${Math.abs(Math.round(value)).toLocaleString()}`;
         if (typeof playerState.netWorth === 'number') netWorthDisplay.textContent = formatMoney(playerState.netWorth);
@@ -121,6 +146,45 @@ document.addEventListener('DOMContentLoaded', () => {
         choicesContainer.innerHTML = '';
 
         event.choices.forEach(choice => {
+            if (choice.custom_amount && choice.effect === 'gamble') {
+                const button = document.createElement('button');
+                button.textContent = 'Join the casino trip';
+                button.onclick = () => openRoulette(choice);
+                choicesContainer.appendChild(button);
+                return;
+            }
+            if (choice.custom_amount) {
+                const form = document.createElement('form');
+                form.className = 'custom-goal-form';
+                const label = document.createElement('label');
+                const input = document.createElement('input');
+                input.id = 'amount-invest';
+                label.htmlFor = input.id;
+                label.textContent = `Amount to invest (available cash: $${Math.max(0, currentPlayerState.balance).toLocaleString()})`;
+                input.type = 'number';
+                input.min = '1';
+                input.max = String(Math.max(0, Math.floor(currentPlayerState.balance)));
+                input.step = '1';
+                input.required = true;
+                input.placeholder = 'Enter a whole-dollar amount';
+                const submit = document.createElement('button');
+                submit.type = 'submit';
+                submit.textContent = choice.description;
+                form.appendChild(label);
+                form.appendChild(input);
+                form.appendChild(submit);
+                form.addEventListener('submit', event => {
+                    event.preventDefault();
+                    const amount = Number(input.value);
+                    if (!Number.isSafeInteger(amount) || amount < 1 || amount > Number(input.max)) {
+                        input.focus();
+                        return;
+                    }
+                    return handleChoiceClick(choice, null, amount);
+                });
+                choicesContainer.appendChild(form);
+                return;
+            }
             const button = document.createElement('button');
             button.textContent = choice.description;
             button.onclick = () => handleChoiceClick(choice);
@@ -132,7 +196,7 @@ document.addEventListener('DOMContentLoaded', () => {
             form.className = 'custom-goal-form';
             const label = document.createElement('label');
             label.htmlFor = 'custom-goal';
-            label.textContent = 'Or enter a goal of your own';
+            label.textContent = 'Or choose your own dream';
             const input = document.createElement('input');
             input.id = 'custom-goal';
             input.type = 'text';
@@ -141,7 +205,7 @@ document.addEventListener('DOMContentLoaded', () => {
             input.required = true;
             const submit = document.createElement('button');
             submit.type = 'submit';
-            submit.textContent = 'Choose this goal';
+            submit.textContent = 'Choose my dream';
             form.appendChild(label);
             form.appendChild(input);
             form.appendChild(submit);
@@ -175,6 +239,89 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('restart-button').onclick = () => window.location.reload();
     }
 
+    function openRoulette(choice) {
+        rouletteChoice = choice;
+        const cash = Math.max(0, Math.floor(currentPlayerState.balance));
+        rouletteCash.textContent = `Available cash: $${cash.toLocaleString()}`;
+        rouletteAmount.value = '';
+        rouletteAmount.max = String(cash);
+        rouletteSelection.value = '';
+        rouletteNumber.value = '';
+        rouletteNumber.required = false;
+        rouletteNumberField.classList.add('hidden');
+        rouletteForm.classList.remove('hidden');
+        rouletteResult.classList.add('hidden');
+        rouletteContinue.classList.add('hidden');
+        rouletteWheel.style.transition = 'none';
+        rouletteWheel.style.transform = 'rotate(0deg)';
+        rouletteSpin.disabled = false;
+        rouletteCancel.disabled = false;
+        rouletteModal.classList.remove('hidden');
+        rouletteAmount.focus();
+    }
+    rouletteSelection.addEventListener('change', () => {
+        const isNumber = rouletteSelection.value === 'number';
+        rouletteNumberField.classList.toggle('hidden', !isNumber);
+        rouletteNumber.required = isNumber;
+    });
+    rouletteCancel.addEventListener('click', () => {
+        rouletteModal.classList.add('hidden');
+        rouletteChoice = null;
+        choicesContainer.querySelector('button')?.focus();
+    });
+    rouletteForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        const amount = Number(rouletteAmount.value);
+        if (!Number.isSafeInteger(amount) || amount < 1 || amount > Number(rouletteAmount.max)) {
+            rouletteAmount.focus();
+            return;
+        }
+        const choice = rouletteSelection.value;
+        const number = Number(rouletteNumber.value);
+        if (!['red', 'black', 'number'].includes(choice) ||
+            (choice === 'number' && (!Number.isInteger(number) || number < 1 || number > 36))) {
+            (choice === 'number' ? rouletteNumber : rouletteSelection).focus();
+            return;
+        }
+        rouletteSpin.disabled = true;
+        rouletteCancel.disabled = true;
+        const confirmed = await handleChoiceClick(rouletteChoice, null, amount,
+            choice === 'number' ? { number } : { color: choice });
+        if (!confirmed) {
+            rouletteSpin.disabled = false;
+            rouletteCancel.disabled = false;
+        }
+    });
+
+    // Animate the confirmed result, placing the landed number beneath the ball.
+    function showRoulette(result) {
+        rouletteForm.classList.add('hidden');
+        rouletteResult.classList.remove('hidden');
+        rouletteContinue.classList.remove('hidden');
+        rouletteResult.textContent = 'Spinning…';
+        rouletteContinue.disabled = true;
+        rouletteWheel.style.transition = 'none';
+        rouletteWheel.style.transform = 'rotate(0deg)';
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            rouletteWheel.style.transition = '';
+            const slot = rouletteNumbers.indexOf(result.landedNumber);
+            rouletteWheel.style.transform = `rotate(${1800 - (slot * 10 + 5)}deg)`;
+        }));
+        const duration = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 50 : 3100;
+        setTimeout(() => {
+            const change = `${result.profit >= 0 ? '+' : '-'}$${Math.abs(result.profit).toLocaleString()}`;
+            const selection = result.selectedColor || `number ${result.selectedNumber}`;
+            rouletteResult.textContent = `Landed on ${result.landedNumber} ${result.landedColor}. You bet on ${selection} and ${result.won ? 'won' : 'lost'} ${change}.`;
+            rouletteContinue.disabled = false;
+            rouletteContinue.focus();
+        }, duration);
+    }
+    rouletteContinue.addEventListener('click', () => {
+        rouletteModal.classList.add('hidden');
+        rouletteChoice = null;
+        nextYearButton.focus();
+    });
+
     // EVENT LISTENERS AND HANDLERS
     // Return to the welcome screen and discard the current browser session.
     exitButton.addEventListener('click', () => window.location.reload());
@@ -194,7 +341,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Send the selected choice to the financial-decision or job endpoint.
-    async function handleChoiceClick(choice, customGoal = null) {
+    async function handleChoiceClick(choice, customGoal = null, amount = null, betSelection = null) {
         showLoader();
         const endpoint = customGoal !== null || choice.financial_impact.hasOwnProperty('action') ? '/decision/mcq' : '/decision/job';
 
@@ -202,23 +349,30 @@ document.addEventListener('DOMContentLoaded', () => {
             const response = await fetch(`${API_BASE_URL}${endpoint}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(customGoal !== null ? { gameId, customGoal } : { gameId, choice })
+                body: JSON.stringify(customGoal !== null ? { gameId, customGoal } : amount !== null ? { gameId, choice, amount, ...(betSelection || {}) } : { gameId, choice })
             });
-            const data = await response.json();
-            if (!response.ok || data.error) throw new Error(data.error || `Server error: ${response.status}`);
+            const data = await readResponse(response);
             scenarioTitle.textContent = "Decision Made";
-            storyText.textContent = `You decided: ${customGoal !== null ? customGoal : choice.description}`;
+            storyText.textContent = `You decided: ${customGoal !== null ? customGoal : amount !== null ? `${choice.effect === 'invest' ? 'Invest' : 'Gamble'} $${amount.toLocaleString()}` : choice.description}`;
             if (data.playerState) {
                 updateStatusUI(data.playerState);
             }
             choicesContainer.classList.add('hidden');
+            nextYearButton.textContent = data.nextDecision === 'college' ? 'Continue to College Decision' : 'Advance to Next Year';
             nextYearContainer.classList.remove('hidden');
             splitContainer.classList.add('hidden');
+            if (data.rouletteResult) {
+                const result = data.rouletteResult;
+                storyText.textContent = `Roulette landed on ${result.landedNumber} ${result.landedColor}. You ${result.won ? 'won' : 'lost'} $${Math.abs(result.profit).toLocaleString()}.`;
+                showRoulette(result);
+            }
             preparation = prepareNextYear();
+            return true;
         } catch (error) {
             console.error("handleChoiceClick Error:", error);
             alert(`Could not confirm the decision: ${error.message}. Check the game state before trying again.`);
             splitContainer.classList.remove('hidden');
+            return false;
         } finally {
             hideLoader();
         }
@@ -238,8 +392,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ gameId })
             });
-            const data = await response.json();
-            if (!response.ok || data.error) throw new Error(data.error || `Server error: ${response.status}`);
+            const data = await readResponse(response);
             if (data.gameOver) {
                 showScorecard(data.finalSummary);
                 splitContainer.classList.add('hidden');
@@ -272,8 +425,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ gameId })
             });
-            const data = await response.json();
-            if (!response.ok || data.error) throw new Error(data.error || 'Could not load history.');
+            const data = await readResponse(response);
             const transactionLog = data.transaction_history || [];
             historyDropdown.innerHTML = '';
             if (transactionLog.length > 0) {
@@ -314,8 +466,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ gameId: gameId, targetAge: targetAge })
             });
-            const responseData = await response.json();
-            if (!response.ok || responseData.error) throw new Error(responseData.error || 'Server error.');
+            const responseData = await readResponse(response);
             jumpAgeInput.value = '';
             updateStatusUI(responseData.playerState);
             if (responseData.gameOver) {
@@ -346,15 +497,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({})
             });
-            const data = await response.json();
-            if (!response.ok || data.error) throw new Error(data.error || `Server error: ${response.status}`);
+            const data = await readResponse(response);
             gameId = data.gameId;
             updateStatusUI(data.playerState);
             nextYearButton.click();
         } catch (error) {
             hideLoader();
             console.error("Failed to start game:", error);
-            alert(`Could not start the game: ${error.message}`);
+            const message = error instanceof TypeError
+                ? `Cannot connect to the game server at ${API_BASE_URL}. Start Flask with python -m backend.app and try again.`
+                : error.message;
+            alert(`Could not start the game: ${message}`);
             gameContent.classList.add('hidden');
             startScreen.classList.remove('hidden');
             startButton.focus();

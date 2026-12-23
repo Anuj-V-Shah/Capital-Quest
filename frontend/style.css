@@ -125,11 +125,10 @@ main {
     flex-direction: column;
     min-height: 0;
 }
-/* Allow longer scenarios to scroll within the story area. */
+/* Let the story keep its full height; the page scrolls when content is long. */
 #story-panel {
-    flex: 1 1 0;
+    flex: 1 0 auto;
     padding: 1rem 1.5rem;
-    overflow-y: auto;
 }
 #scenario-title {
     font-family: 'Oswald', sans-serif;
@@ -142,7 +141,7 @@ main {
 /* Decision buttons and the next-year button share a visual style. */
 #choices-container { display: grid; gap: 0.75rem; padding: 1.5rem; flex:1;flex-basis:70%; }
 .custom-goal-form { display: grid; gap: 0.5rem; }
-.custom-goal-form input { width: 100%; padding: 0.75rem; border: 1px solid #ccc; border-radius: 8px; font: inherit; }
+.custom-goal-form input, .custom-goal-form select { width: 100%; padding: 0.75rem; border: 1px solid #ccc; border-radius: 8px; font: inherit; }
 #choices-container button, #next-year-button {
     font-family: 'Inter', sans-serif;
     font-size: 1rem;
@@ -238,6 +237,38 @@ main {
     font-family: 'Oswald', sans-serif; font-size: 1.2rem; color: #ffffff; background-color: #588157;
     border: none; padding: 0.8rem 1.5rem; border-radius: 12px; cursor: pointer; margin-top: 1rem; text-transform: uppercase;
 }
+/* A simplified red-and-black roulette wheel, animated after the bet is confirmed. */
+#roulette-modal {
+    position: fixed; inset: 0; z-index: 1500;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, 0.7);
+}
+.roulette-content { align-items: center; gap: 0.75rem; max-height: 90vh; }
+.roulette-stage { position: relative; padding: 1rem; }
+.roulette-pointer {
+    position: absolute; top: 20.5%; left: 50%; transform: translate(-50%, -50%);
+    z-index: 1; width: 13px; height: 13px; border-radius: 50%;
+    background: radial-gradient(circle at 32% 28%, #fff 0 25%, #e4d8ba 58%, #8b775d 100%);
+    border: 1px solid #392c20; box-shadow: 0 2px 3px #0008;
+}
+.roulette-wheel {
+    display: block; width: min(240px, 55vw, 28vh); aspect-ratio: 1;
+    filter: drop-shadow(0 7px 8px #0005);
+    transition: transform 3s cubic-bezier(.12,.65,.15,1);
+}
+.roulette-form { display: grid; gap: .4rem; width: 100%; text-align: left; }
+.roulette-form label { font-weight: 600; }
+.roulette-form input, .roulette-form select { width: 100%; padding: .6rem; border: 1px solid #bbb; border-radius: 8px; font: inherit; }
+#roulette-number-field { display: grid; gap: .4rem; }
+.roulette-odds { font-size: .8rem; line-height: 1.4; }
+.roulette-actions { display: flex; gap: .5rem; }
+.roulette-actions button { flex: 1; background: #588157; color: white; border: 0; border-radius: 8px; padding: .65rem; font: inherit; cursor: pointer; }
+.roulette-actions button:first-child { background: #46554a; }
+#roulette-result { font-weight: 600; line-height: 1.5; }
+#roulette-continue { background: #588157; color: white; border: 0; border-radius: 10px; padding: .75rem 1.5rem; font: inherit; cursor: pointer; }
+#roulette-continue:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .roulette-wheel { transition-duration: 0.01s; } }
+
 /* JavaScript toggles this class to show and hide screens and controls. */
 .hidden { display: none !important; }
 
@@ -257,19 +288,6 @@ main {
     animation: spin 1s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-
-/* Customize the story scrollbar in browsers that support these selectors. */
-#story-panel::-webkit-scrollbar {
-  width: 8px;
-}
-#story-panel::-webkit-scrollbar-track {
-  background: transparent;
-}
-#story-panel::-webkit-scrollbar-thumb {
-  background-color: #a8a8a8;
-  border-radius: 10px;
-  border: 2px solid #f2f2f2;
-}
 
 /* Keep labels available to screen readers while the placeholders remain visible. */
 .visually-hidden {

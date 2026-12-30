@@ -11,10 +11,11 @@ from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 
 if __package__:
-    from . import ai_agent, api_client
+    from . import ai_agent, api_client, limits
 else:
     import ai_agent
     import api_client
+    import limits
 
 frontend_dir = Path(__file__).resolve().parent.parent / 'frontend'
 app = Flask(__name__, static_folder=str(frontend_dir), static_url_path='')
@@ -33,6 +34,23 @@ THEMES = ('developing a hobby or career goal', 'managing an unexpected expense',
 # These are temporary, in-memory games. A restart clears them.
 game_sessions = {}
 game_locks = {}
+
+
+@app.before_request
+def limit_expensive_requests():
+    if request.method != 'POST' or request.path not in ('/game/start', '/game/advance-year', '/game/prepare-next', '/game/fast-forward'):
+        return None
+    try:
+        allowed, retry_after = limits.request_budget(request.remote_addr or 'unknown', request.path == '/game/start')
+    except limits.LimitStoreUnavailable:
+        app.logger.error('Request blocked: usage protection unavailable')
+        return jsonify({'error': 'Usage protection is temporarily unavailable. Please try again later.', 'error_code': 'protection_unavailable'}), 503
+    if not allowed:
+        response = jsonify({'error': 'Too many requests. Please wait before trying again.', 'error_code': 'rate_limited'})
+        response.status_code = 429
+        response.headers['Retry-After'] = str(retry_after)
+        return response
+    return None
 
 
 def one_request_at_a_time(fn):
@@ -206,6 +224,36 @@ def fallback_goal_scenario():
     }
 
 
+def fallback_notice(result):
+    """Use only recognized codes in player-visible diagnostics and logs."""
+    code = result.get('error_code') if isinstance(result, dict) else None
+    if not isinstance(code, str) or code not in ai_agent.ERROR_MESSAGES:
+        code = 'invalid_response' if not isinstance(result, dict) or not result.get('error') else 'provider_error'
+    return code, ai_agent.ERROR_MESSAGES[code] + ' A prewritten alternative is being used.'
+
+
+def fallback_regular_scenario(session, job):
+    if job:
+        income, title = session['income'], session['jobTitle']
+        return {'scenario_title': 'Your current job',
+                'scenario_description': 'Consider your next career move. You can keep your current job while exploring future options.',
+                'choices': [{'description': f'Keep your current job. (Income: ${income:,})',
+                             'financial_impact': {'income': income, 'title': title}}]}
+    return {'scenario_title': 'An everyday spending decision',
+            'scenario_description': 'You can spend on a small optional purchase or save your money for later.',
+            'choices': [
+                {'description': 'Make the purchase. (-$30)', 'financial_impact': {'action': 'WITHDRAWAL', 'amount': 30, 'description': 'Optional purchase'}},
+                {'description': 'Wait and keep the money. (+$0)', 'financial_impact': {'action': 'DEPOSIT', 'amount': 0, 'description': 'Deferred purchase'}},
+            ]}
+
+
+def fallback_summary(session):
+    return {'persona_title': 'Your financial journey',
+            'summary': 'Your game is complete. The AI summary is unavailable, so this basic summary is shown instead.',
+            'best_decision': 'Review your transaction history to identify choices that supported your goals.',
+            'worst_decision': 'Review your transaction history for expenses or risks you would handle differently.'}
+
+
 def first_event(name):
     """Give everyone the same starting decision without calling Gemini."""
     return {
@@ -282,7 +330,11 @@ def special_event(session):
             event = ai_agent.generate_goal_scenario(session['name'], age, session['goal'],
                                                     session['balance'], session['income'], context)
             if isinstance(event, dict) and event.get('error'):
-                return event
+                code, notice = fallback_notice(event)
+                app.logger.warning('Goal scenario AI failure: %s; using prewritten scenario', code)
+                event = fallback_goal_scenario()
+                event['notice'] = notice
+                break
             errors = goal_scenario_errors(event)
             if not errors:
                 break
@@ -291,6 +343,7 @@ def special_event(session):
         else:
             app.logger.warning('Using prewritten goal scenario after validation failures')
             event = fallback_goal_scenario()
+            event['notice'] = fallback_notice(None)[1]
         for item in event['choices']:
             item.pop('custom_amount', None)
             item['effect'] = 'goal_progress' if item.pop('advances_goal') else 'none'
@@ -348,11 +401,29 @@ def generate_event(session):
         f"Recent scenarios to avoid repeating in substance: {session.get('recent_scenarios', [])[-12:]}",
         'Keep choices realistic, age-appropriate, and connected to past decisions. Do not invent a spouse, assets, debts, or a new job.',
     ]
-    if not session['retired'] and ((age < 30 and age % 3 == 1) or (age >= 30 and age % 5 == 0)):
-        event = ai_agent.generate_jo(session['name'], age, session['income'], session['jobTitle'], context)
+    job = not session['retired'] and ((age < 30 and age % 3 == 1) or (age >= 30 and age % 5 == 0))
+    for attempt in range(2):
+        if job:
+            event = ai_agent.generate_jo(session['name'], age, session['income'], session['jobTitle'], context)
+        else:
+            specifier = THEMES[(age - 17) % len(THEMES)]
+            event = ai_agent.generate_mcq(session['name'], age, session['currentDate'].isoformat(), session['balance'], session['income'], context, specifier)
+        if isinstance(event, dict) and event.get('error'):
+            break
+        if valid_scenario(event) and event['choices'] and all(
+            ('income' in c['financial_impact'] and 'action' not in c['financial_impact']) if job
+            else ('action' in c['financial_impact'] and 'income' not in c['financial_impact'])
+            for c in event['choices']
+        ):
+            break
+        app.logger.warning('Scenario validation failed (attempt %d): invalid_scenario', attempt + 1)
     else:
-        specifier = THEMES[(age - 17) % len(THEMES)]
-        event = ai_agent.generate_mcq(session['name'], age, session['currentDate'].isoformat(), session['balance'], session['income'], context, specifier)
+        event = None
+    if event is None or (isinstance(event, dict) and event.get('error')):
+        code, notice = fallback_notice(event)
+        app.logger.warning('Scenario AI failure: %s; using prewritten scenario', code)
+        event = fallback_regular_scenario(session, job)
+        event['notice'] = notice
     # Only handwritten events may change the structured state through effects.
     if isinstance(event, dict):
         event.pop('allow_custom_goal', None)
@@ -401,7 +472,13 @@ def retirement_summary(session):
         f"Relationship: {session['relationship']}; retired early: {session['retired']}.",
         f"Cash: ${session['balance']}; investments: ${session['investments']}; modeled net worth: ${session['balance'] + session['investments']}.",
     ]
-    return ai_agent.generate_fs(session['name'], session['balance'], session['income'], context, session['transactions'])
+    summary = ai_agent.generate_fs(session['name'], session['balance'], session['income'], context, session['transactions'])
+    if not isinstance(summary, dict) or not all(isinstance(summary.get(k), str) and summary[k].strip() for k in ('persona_title', 'summary', 'best_decision', 'worst_decision')):
+        code, notice = fallback_notice(summary)
+        app.logger.warning('Retirement summary AI failure: %s; using basic summary', code)
+        summary = fallback_summary(session)
+        summary['summary'] = notice + ' ' + summary['summary']
+    return summary
 
 
 def get_session():

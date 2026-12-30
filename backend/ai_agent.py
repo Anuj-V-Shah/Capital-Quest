@@ -2,15 +2,65 @@ import os
 import json
 import time
 from dotenv import load_dotenv
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, ResourceExhausted, ServiceUnavailable, PermissionDenied, Unauthenticated
 import requests
 import google.generativeai as genai
+
+if __package__:
+    from . import limits
+else:
+    import limits
 
 load_dotenv()
 genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
 
+
+def _error_code(exc):
+    """Classify failures without exposing exception text, prompts, or keys."""
+    if isinstance(exc, (json.JSONDecodeError, KeyError, IndexError)):
+        return 'invalid_response'
+    if isinstance(exc, ResourceExhausted):
+        return 'quota_exceeded'
+    if isinstance(exc, (PermissionDenied, Unauthenticated)):
+        return 'authentication_failed'
+    if isinstance(exc, (DeadlineExceeded, requests.Timeout)):
+        return 'timeout'
+    if isinstance(exc, ServiceUnavailable):
+        return 'service_unavailable'
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        return {401: 'authentication_failed', 403: 'authentication_failed',
+                429: 'quota_exceeded', 503: 'service_unavailable',
+                504: 'timeout'}.get(exc.response.status_code, 'provider_error')
+    if isinstance(exc, requests.ConnectionError):
+        return 'connection_failed'
+    return 'provider_error'
+
+
+ERROR_MESSAGES = {
+    'invalid_response': 'Gemini returned an invalid response.',
+    'quota_exceeded': 'Gemini quota or rate limit was reached.',
+    'authentication_failed': 'Gemini rejected the API key or project permissions.',
+    'timeout': 'Gemini did not respond in time.',
+    'service_unavailable': 'Gemini is temporarily unavailable.',
+    'connection_failed': 'Could not connect to Gemini.',
+    'provider_error': 'Gemini could not complete the request.',
+    'budget_exceeded': 'The game has reached its AI usage limit. Please try again later.',
+    'protection_unavailable': 'AI usage protection is unavailable. Please try again later.',
+}
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+def _reserve_ai_call():
+    allowed, _ = limits.ai_budget()
+    if not allowed:
+        raise BudgetExceeded
+
 def _call_backup_model(prompt, api_key):
     """Use a separate key without changing the SDK's process-wide configuration."""
+    _reserve_ai_call()
     response = requests.post(
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
         headers={'x-goog-api-key': api_key},
@@ -28,33 +78,39 @@ def _call_generative_model(prompt):
         model = genai.GenerativeModel('gemini-3.5-flash-lite')
         try:
             try:
+                _reserve_ai_call()
                 response = model.generate_content(
                     prompt,
                     generation_config={"response_mime_type": "application/json"},
                     request_options={"timeout": 90, "retry": None},
                 )
-            except ServiceUnavailable:
+            except (ServiceUnavailable, DeadlineExceeded):
                 time.sleep(1)
+                _reserve_ai_call()
                 response = model.generate_content(
                     prompt,
                     generation_config={"response_mime_type": "application/json"},
                     request_options={"timeout": 90, "retry": None},
                 )
             return json.loads(response.text)
-        except Exception:
+        except (BudgetExceeded, limits.LimitStoreUnavailable):
+            raise
+        except Exception as primary_error:
+            print(f'Gemini primary failed: {_error_code(primary_error)}', flush=True)
             backup_key = (os.getenv('GEMINI_API_KEY_FALLBACK', '').strip()
                           or os.getenv('GEMINI_BACKUP_API_KEY', '').strip())
             if not backup_key:
                 raise
             print('Primary Gemini request failed; trying backup key.', flush=True)
             return _call_backup_model(prompt, backup_key)
-    except json.JSONDecodeError:
-        print("Gemini returned invalid JSON.", flush=True)
-        return {"error": "Gemini returned an invalid response. Your game has not advanced; please try again."}
+    except (BudgetExceeded, limits.LimitStoreUnavailable) as e:
+        code = 'budget_exceeded' if isinstance(e, BudgetExceeded) else 'protection_unavailable'
+        print(f'Gemini request blocked: {code}', flush=True)
+        return {'error': ERROR_MESSAGES[code], 'error_code': code}
     except Exception as e:
-        # Never log exception details, request headers or keys.
-        print(f"Error calling Generative AI Model: {type(e).__name__}", flush=True)
-        return {"error": "Gemini did not return a scenario. Your game has not advanced; please try again."}
+        code = _error_code(e)
+        print(f'Gemini request failed: {code}', flush=True)
+        return {'error': ERROR_MESSAGES[code], 'error_code': code}
 
 def generate_goals(name, life_events):
     prompt = f"""

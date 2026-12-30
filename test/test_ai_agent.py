@@ -7,6 +7,38 @@ from backend import ai_agent
 
 
 class GeminiResponseTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch('backend.ai_agent.limits.ai_budget', return_value=(True, 0)))
+
+    @patch.dict('os.environ', {'GEMINI_API_KEY_FALLBACK': '', 'GEMINI_BACKUP_API_KEY': ''})
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_quota_error_is_classified_without_leaking_details(self, model_class):
+        from google.api_core.exceptions import ResourceExhausted
+        model_class.return_value.generate_content.side_effect = ResourceExhausted('secret value')
+        with patch('builtins.print') as output:
+            result = ai_agent._call_generative_model('private prompt')
+        self.assertEqual(result['error_code'], 'quota_exceeded')
+        self.assertNotIn('secret value', str(result) + str(output.call_args_list))
+        self.assertNotIn('private prompt', str(output.call_args_list))
+
+    @patch.dict('os.environ', {'GEMINI_API_KEY_FALLBACK': '', 'GEMINI_BACKUP_API_KEY': ''})
+    @patch('backend.ai_agent.time.sleep')
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_timeout_retries_once_and_reports_timeout(self, model_class, sleep):
+        from google.api_core.exceptions import DeadlineExceeded
+        model_class.return_value.generate_content.side_effect = DeadlineExceeded('private detail')
+        result = ai_agent._call_generative_model('test')
+        self.assertEqual(result['error_code'], 'timeout')
+        self.assertEqual(model_class.return_value.generate_content.call_count, 2)
+        sleep.assert_called_once_with(1)
+
+    def test_fallback_http_failures_are_classified(self):
+        import requests
+        response = requests.Response()
+        response.status_code = 429
+        self.assertEqual(ai_agent._error_code(requests.HTTPError(response=response)), 'quota_exceeded')
+        self.assertEqual(ai_agent._error_code(requests.ConnectionError('private')), 'connection_failed')
+
     @patch('backend.ai_agent.genai.GenerativeModel')
     def test_requests_json_and_parses_response(self, model_class):
         model_class.return_value.generate_content.return_value = Mock(text='{"scenario_title": "Test"}')

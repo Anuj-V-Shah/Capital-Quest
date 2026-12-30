@@ -28,6 +28,7 @@ def goal_scenario(name, age, goal, balance, income, events):
 class GameTests(unittest.TestCase):
     def setUp(self):
         app.config['TESTING'] = True
+        self.enterContext(patch('backend.app.limits.request_budget', return_value=(True, 0)))
         self.client = app.test_client()
         game_sessions.clear()
         game_locks.clear()
@@ -122,7 +123,7 @@ class GameTests(unittest.TestCase):
     def test_failed_preparation_can_be_retried_on_advance(self):
         self.advance()
         self.post('/decision/job', choice=JOB['choices'][1])
-        with patch('backend.app.ai_agent.generate_mcq', side_effect=[{'error': 'unavailable'}, copy.deepcopy(MCQ)]) as generate:
+        with patch('backend.app.generate_event', side_effect=[{'error': 'unavailable'}, copy.deepcopy(MCQ)]) as generate:
             self.assertEqual(self.post('/game/prepare-next').status_code, 503)
             self.assertEqual(self.post('/game/state').json['playerState']['age'], 16)
             self.assertEqual(self.advance().json['playerState']['age'], 17)
@@ -170,7 +171,7 @@ class GameTests(unittest.TestCase):
     def test_failed_scenario_does_not_advance_or_duplicate_money(self):
         self.advance()
         self.post('/decision/job', choice=JOB['choices'][0])
-        with patch('backend.app.ai_agent.generate_mcq', return_value={'error': 'unavailable'}):
+        with patch('backend.app.generate_event', return_value={'error': 'unavailable'}):
             response = self.advance()
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.post('/game/state').json['playerState']['age'], 16)
@@ -178,6 +179,43 @@ class GameTests(unittest.TestCase):
         self.assertEqual(self.deposit.call_count, 0)
         self.assertEqual(self.advance().json['playerState']['age'], 17)
         self.assertEqual(len(self.post('/game/history').json['transaction_history']), 1)
+
+    def test_outage_prepares_playable_fallback_without_changing_state(self):
+        self.advance()
+        self.post('/decision/job', choice=JOB['choices'][0])
+        with patch('backend.app.ai_agent.generate_mcq', return_value={'error': 'secret', 'error_code': 'quota_exceeded'}):
+            prepared = self.post('/game/prepare-next')
+        self.assertEqual(prepared.status_code, 200)
+        self.assertEqual(self.post('/game/state').json['playerState']['age'], 16)
+        self.deposit.assert_not_called()
+        result = self.advance()
+        self.assertEqual(result.status_code, 200)
+        self.assertIn('quota or rate limit', result.json['nextEvent']['notice'])
+        self.assertNotIn('secret', str(result.json))
+        self.deposit.assert_called_once()
+        selected = self.post('/decision/mcq', choice=result.json['nextEvent']['choices'][1])
+        self.assertEqual(selected.status_code, 200)
+
+    def test_malformed_regular_scenario_retries_then_uses_fallback(self):
+        self.advance()
+        self.post('/decision/job', choice=JOB['choices'][1])
+        with patch('backend.app.ai_agent.generate_mcq', return_value={'choices': None}) as generate:
+            result = self.advance()
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(result.status_code, 200)
+        self.assertIn('invalid response', result.json['nextEvent']['notice'])
+        self.assertEqual(self.post('/decision/mcq', choice=result.json['nextEvent']['choices'][0]).status_code, 200)
+
+    def test_job_fallback_preserves_current_income(self):
+        session = game_sessions[self.game_id]
+        session.update(age=29, started=True, income=23000, jobTitle='Assistant')
+        with patch('backend.app.ai_agent.generate_jo', return_value={'error': 'unavailable', 'error_code': 'service_unavailable'}):
+            result = self.advance()
+        self.assertEqual(result.status_code, 200)
+        self.assertIn('temporarily unavailable', result.json['nextEvent']['notice'])
+        choice = result.json['nextEvent']['choices'][0]
+        self.assertEqual(choice['financial_impact'], {'income': 23000, 'title': 'Assistant'})
+        self.assertEqual(self.post('/decision/job', choice=choice).json['playerState']['income'], 23000)
 
     def test_invalid_ai_output_does_not_start_game_year(self):
         broken = copy.deepcopy(JOB)
@@ -240,12 +278,13 @@ class GameTests(unittest.TestCase):
         self.assertEqual(response.json['finalSummary'], SUMMARY)
         self.assertEqual(self.post('/game/state').status_code, 404)
 
-    def test_bad_retirement_summary_does_not_end_game(self):
+    def test_bad_retirement_summary_uses_basic_summary(self):
         self.advance()
         with patch('backend.app.ai_agent.generate_fs', return_value={'error': 'unavailable'}):
             result = self.post('/game/fast-forward', targetAge=67)
-        self.assertEqual(result.status_code, 503)
-        self.assertEqual(self.post('/game/state').json['playerState']['age'], 16)
+        self.assertEqual(result.status_code, 200)
+        self.assertTrue(result.json['gameOver'])
+        self.assertIn('basic summary', result.json['finalSummary']['summary'])
 
     def test_goal_choice_and_progress_are_persistent(self):
         started = self.client.post('/game/start', json={}).json
@@ -330,13 +369,15 @@ class GameTests(unittest.TestCase):
         chosen = self.client.post('/decision/mcq', json={'gameId': game_id, 'choice': event['choices'][0]})
         self.assertEqual(chosen.json['playerState']['goalProgress'], 1)
 
-    def test_invalid_generated_goal_scenario_does_not_advance(self):
+    def test_unavailable_goal_scenario_uses_fallback(self):
         session = game_sessions[self.game_id]
         session['age'], session['started'] = 19, True
         self.goal_scenario.return_value = {'error': 'unavailable'}
         self.goal_scenario.side_effect = None
-        self.assertEqual(self.advance().status_code, 503)
-        self.assertEqual(game_sessions[self.game_id]['age'], 19)
+        result = self.advance()
+        self.assertEqual(result.status_code, 200)
+        self.assertIn('prewritten', result.json['nextEvent']['notice'])
+        self.assertEqual(game_sessions[self.game_id]['age'], 20)
 
     def test_generated_goal_options_vary_and_invalid_response_uses_fallback(self):
         first_id = self.client.post('/game/start', json={}).json['gameId']

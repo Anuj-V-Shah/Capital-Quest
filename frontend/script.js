@@ -142,7 +142,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         scenarioTitle.textContent = event.scenario_title;
-        storyText.textContent = event.scenario_description;
+        storyText.textContent = event.scenario_description + (event.notice ? `\n\n${event.notice}` : '');
         choicesContainer.innerHTML = '';
 
         event.choices.forEach(choice => {
@@ -334,7 +334,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ gameId })
             });
-            if (!response.ok) throw new Error('Preparation failed');
+            await readResponse(response);
         } catch (error) {
             console.error('Could not prepare the next year:', error);
         }

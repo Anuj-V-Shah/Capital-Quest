@@ -90,6 +90,44 @@ app and any simulations after changing `.env`.
 The older `GEMINI_BACKUP_API_KEY` name is also supported; if both are set,
 `GEMINI_API_KEY_FALLBACK` takes precedence.
 
+### Usage limits for a public deployment
+
+The server defaults to 30 protected requests per client per minute, 5 game
+starts per client per hour, 50 starts globally per hour, and 30 Gemini calls
+per minute / 300 per UTC day globally. Each actual Gemini call counts, including
+retries and the fallback key. These are fixed windows. Adjust the positive
+integer environment variables `CAPITAL_QUEST_REQUESTS_PER_MINUTE`,
+`CAPITAL_QUEST_STARTS_PER_HOUR`, `CAPITAL_QUEST_GLOBAL_STARTS_PER_HOUR`,
+`CAPITAL_QUEST_AI_CALLS_PER_MINUTE`, and `CAPITAL_QUEST_AI_CALLS_PER_DAY` to
+match your quota. A budget exhausted in game uses the prewritten alternatives.
+
+Locally, processes on the same machine share a SQLite counter in the system
+temporary directory; set `CAPITAL_QUEST_LIMIT_DB` to a shared writable path to
+change it. The file must persist and be shared by all workers. For Vercel,
+connect an Upstash Redis database through the Vercel Marketplace, which provides
+`KV_REST_API_URL` and `KV_REST_API_TOKEN`. A separately configured Upstash
+database can instead use `UPSTASH_REDIS_REST_URL` and
+`UPSTASH_REDIS_REST_TOKEN`. Do not put the
+token in frontend code. With no shared store, or if it is unavailable, protected
+requests fail closed and Gemini calls are blocked. Set the variables before
+deploying; local SQLite counters do not protect multiple serverless instances.
+
+The per-client limit uses the connection address, not client-supplied forwarded
+headers. Behind a proxy, multiple players may share one limit; use a trusted
+platform firewall for reliable per-client enforcement. The global cap is shared
+by everyone and can be exhausted by an attacker, so also configure provider
+quotas and platform bot/rate protection. A separate deployment or application
+using the same Gemini key can consume quota outside this app's cap.
+
+The game retries a temporary Gemini outage or timeout once and tries the backup
+key when configured. If generation still fails, or a scenario remains invalid
+after a retry, it can use a prewritten scenario or a basic retirement summary.
+The game displays a short reason, and the server logs a category such as
+`quota_exceeded`, `authentication_failed`, `timeout`, `service_unavailable`,
+`connection_failed`, or `invalid_response`. These diagnostics do not include
+keys, prompts, or generated text. A prewritten job decision keeps the current
+job and income; it does not create a new offer.
+
 ### 4. Run the Application
 
 ```bash

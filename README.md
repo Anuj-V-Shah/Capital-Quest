@@ -79,7 +79,16 @@ Create a `.env` file in the project root:
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
 CAPITAL_ONE_API_KEY=your_nessie_api_key_here
+# Optional: key from a different Gemini project, for quota or availability failures
+GEMINI_API_KEY_FALLBACK=your_second_gemini_api_key_here
 ```
+
+The optional backup key is tried if the primary Gemini request fails. Keys in the same Google Cloud project
+share rate limits; a different project may have separate quota. Both keys use
+the same Gemini model, so a service-wide outage can affect both. Restart the
+app and any simulations after changing `.env`.
+The older `GEMINI_BACKUP_API_KEY` name is also supported; if both are set,
+`GEMINI_API_KEY_FALLBACK` takes precedence.
 
 ### 4. Run the Application
 

@@ -520,6 +520,38 @@ class GameTests(unittest.TestCase):
         self.assertEqual(self.goal_scenario.call_count, 2)
         self.assertEqual(self.withdrawal.call_count, 1)
 
+    def test_invalid_goal_responses_use_playable_fallback_and_safe_diagnostics(self):
+        session = game_sessions[self.game_id]
+        session['age'], session['started'] = 19, True
+        invalid = goal_scenario('private player', 20, 'private goal', 0, 0, [])
+        invalid['choices'][0]['advances_goal'] = 'private secret'
+        invalid['choices'][1]['financial_impact']['amount'] = -1
+        self.goal_scenario.side_effect = [copy.deepcopy(invalid), copy.deepcopy(invalid)]
+        with self.assertLogs(app.logger, level='WARNING') as logs:
+            result = self.advance()
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json['playerState']['age'], 20)
+        self.assertEqual(self.goal_scenario.call_count, 2)
+        self.assertIn('invalid_advances_goal', str(logs.output))
+        self.assertIn('invalid_amount', str(logs.output))
+        self.assertNotIn('private', str(logs.output))
+        self.assertEqual(self.withdrawal.call_count, 1)
+        event = result.json['nextEvent']
+        self.assertEqual(len(event['choices']), 3)
+        chosen = self.post('/decision/mcq', choice=event['choices'][0])
+        self.assertEqual(chosen.status_code, 200)
+        self.assertEqual(chosen.json['playerState']['goalProgress'], 1)
+
+    def test_fallback_goal_can_be_deferred(self):
+        session = game_sessions[self.game_id]
+        session['age'], session['started'] = 19, True
+        self.goal_scenario.side_effect = [{'choices': []}, {'choices': []}]
+        with self.assertLogs(app.logger, level='WARNING'):
+            event = self.advance().json['nextEvent']
+        chosen = self.post('/decision/mcq', choice=event['choices'][2])
+        self.assertEqual(chosen.status_code, 200)
+        self.assertEqual(chosen.json['playerState']['goalProgress'], 0)
+
     def test_living_expenses_use_shared_housing_and_increase_with_inflation(self):
         self.assertEqual(annual_expenses(17), 0)
         self.assertEqual(annual_expenses(18), 6000)

@@ -15,6 +15,7 @@ class GeminiResponseTests(unittest.TestCase):
         config = model_class.return_value.generate_content.call_args.kwargs['generation_config']
         self.assertEqual(config['response_mime_type'], 'application/json')
 
+    @patch.dict('os.environ', {'GEMINI_API_KEY_FALLBACK': '', 'GEMINI_BACKUP_API_KEY': ''})
     @patch('backend.ai_agent.genai.GenerativeModel')
     def test_invalid_json_returns_clear_error(self, model_class):
         model_class.return_value.generate_content.return_value = Mock(text='not JSON')
@@ -28,6 +29,68 @@ class GeminiResponseTests(unittest.TestCase):
         self.assertEqual(ai_agent._call_generative_model('A prompt'), {'ok': True})
         self.assertEqual(model_class.return_value.generate_content.call_count, 2)
         sleep.assert_called_once_with(1)
+
+    @patch.dict('os.environ', {'GEMINI_BACKUP_API_KEY': 'backup-secret', 'GEMINI_API_KEY_FALLBACK': ''})
+    @patch('backend.ai_agent.requests.post')
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_quota_error_uses_backup_key(self, model_class, post):
+        from google.api_core.exceptions import ResourceExhausted
+        model_class.return_value.generate_content.side_effect = ResourceExhausted('quota')
+        post.return_value.json.return_value = {'candidates': [{'content': {'parts': [{'text': '{"ok": true}'}]}}]}
+        self.assertEqual(ai_agent._call_generative_model('test prompt'), {'ok': True})
+        self.assertEqual(post.call_args.kwargs['headers']['x-goog-api-key'], 'backup-secret')
+        self.assertEqual(post.call_args.kwargs['json']['contents'][0]['parts'][0]['text'], 'test prompt')
+        post.return_value.raise_for_status.assert_called_once()
+
+    @patch.dict('os.environ', {'GEMINI_API_KEY_FALLBACK': 'fallback-secret', 'GEMINI_BACKUP_API_KEY': 'backup-secret'})
+    @patch('backend.ai_agent.requests.post')
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_fallback_key_takes_precedence(self, model_class, post):
+        from google.api_core.exceptions import ResourceExhausted
+        model_class.return_value.generate_content.side_effect = ResourceExhausted('quota')
+        post.return_value.json.return_value = {'candidates': [{'content': {'parts': [{'text': '{"ok": true}'}]}}]}
+        self.assertEqual(ai_agent._call_generative_model('test'), {'ok': True})
+        self.assertEqual(post.call_args.kwargs['headers']['x-goog-api-key'], 'fallback-secret')
+
+    @patch.dict('os.environ', {'GEMINI_API_KEY_FALLBACK': 'fallback-secret'})
+    @patch('backend.ai_agent.requests.post')
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_authentication_failure_uses_fallback(self, model_class, post):
+        from google.api_core.exceptions import PermissionDenied
+        model_class.return_value.generate_content.side_effect = PermissionDenied('invalid key')
+        post.return_value.json.return_value = {'candidates': [{'content': {'parts': [{'text': '{"ok": true}'}]}}]}
+        self.assertEqual(ai_agent._call_generative_model('test'), {'ok': True})
+        self.assertEqual(post.call_args.kwargs['headers']['x-goog-api-key'], 'fallback-secret')
+
+    @patch.dict('os.environ', {'GEMINI_BACKUP_API_KEY': 'backup-secret', 'GEMINI_API_KEY_FALLBACK': ''})
+    @patch('backend.ai_agent.requests.post')
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_success_does_not_call_backup(self, model_class, post):
+        model_class.return_value.generate_content.return_value = Mock(text='{"ok": true}')
+        self.assertEqual(ai_agent._call_generative_model('test'), {'ok': True})
+        post.assert_not_called()
+
+    @patch.dict('os.environ', {'GEMINI_BACKUP_API_KEY': 'backup-secret', 'GEMINI_API_KEY_FALLBACK': ''})
+    @patch('backend.ai_agent.requests.post')
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_backup_failure_returns_generic_error(self, model_class, post):
+        from google.api_core.exceptions import DeadlineExceeded
+        model_class.return_value.generate_content.side_effect = DeadlineExceeded('timeout')
+        post.side_effect = RuntimeError('backup-secret')
+        with patch('builtins.print') as output:
+            result = ai_agent._call_generative_model('test')
+        self.assertIn('error', result)
+        self.assertNotIn('backup-secret', str(result))
+        self.assertNotIn('backup-secret', str(output.call_args_list))
+
+    @patch.dict('os.environ', {'GEMINI_BACKUP_API_KEY': '', 'GEMINI_API_KEY_FALLBACK': ''})
+    @patch('backend.ai_agent.requests.post')
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_missing_backup_preserves_error_response(self, model_class, post):
+        from google.api_core.exceptions import ResourceExhausted
+        model_class.return_value.generate_content.side_effect = ResourceExhausted('quota')
+        self.assertIn('error', ai_agent._call_generative_model('test'))
+        post.assert_not_called()
 
 
 if __name__ == '__main__':

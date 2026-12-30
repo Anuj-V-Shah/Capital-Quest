@@ -155,6 +155,57 @@ def valid_scenario(scenario):
     return all(('action' in c['financial_impact']) == ('action' in choices[0]['financial_impact']) for c in choices)
 
 
+def goal_scenario_errors(event):
+    """Return fixed diagnostic codes only; never include generated or player data."""
+    if not isinstance(event, dict):
+        return ['not_an_object']
+    errors = []
+    for field in ('scenario_title', 'scenario_description'):
+        if not isinstance(event.get(field), str) or not event[field].strip():
+            errors.append('invalid_' + field)
+    choices = event.get('choices')
+    if not isinstance(choices, list) or len(choices) != 3:
+        errors.append('invalid_choice_count')
+        return errors
+    for choice in choices:
+        if not isinstance(choice, dict):
+            errors.append('invalid_choice')
+            continue
+        if not isinstance(choice.get('description'), str) or not choice['description'].strip():
+            errors.append('invalid_choice_description')
+        impact = choice.get('financial_impact')
+        if not isinstance(impact, dict):
+            errors.append('invalid_financial_impact')
+        else:
+            if impact.get('action') not in ('DEPOSIT', 'WITHDRAWAL'):
+                errors.append('invalid_action')
+            if type(impact.get('amount')) is not int or impact['amount'] < 0:
+                errors.append('invalid_amount')
+            if not isinstance(impact.get('description'), str) or not impact['description'].strip():
+                errors.append('invalid_impact_description')
+        if type(choice.get('advances_goal')) is not bool:
+            errors.append('invalid_advances_goal')
+    if not any(isinstance(c, dict) and c.get('advances_goal') is True for c in choices):
+        errors.append('no_goal_progress_choice')
+    return list(dict.fromkeys(errors))
+
+
+def fallback_goal_scenario():
+    """Offer a modest, playable decision when AI output fails validation."""
+    return {
+        'scenario_title': 'Making time for your goal',
+        'scenario_description': 'You have a chance to take a small step toward your goal or focus on other priorities.',
+        'choices': [
+            {'description': 'Research and plan your next step using free resources. (+$0)',
+             'financial_impact': {'action': 'DEPOSIT', 'amount': 0, 'description': 'Goal planning'}, 'advances_goal': True},
+            {'description': 'Buy a reference book to help plan your next step. (-$30)',
+             'financial_impact': {'action': 'WITHDRAWAL', 'amount': 30, 'description': 'Reference book'}, 'advances_goal': True},
+            {'description': 'Put the goal aside for now. (+$0)',
+             'financial_impact': {'action': 'DEPOSIT', 'amount': 0, 'description': 'Deferred goal'}, 'advances_goal': False},
+        ],
+    }
+
+
 def first_event(name):
     """Give everyone the same starting decision without calling Gemini."""
     return {
@@ -232,13 +283,14 @@ def special_event(session):
                                                     session['balance'], session['income'], context)
             if isinstance(event, dict) and event.get('error'):
                 return event
-            if (valid_scenario(event) and len(event['choices']) == 3 and
-                all(type(item.get('advances_goal')) is bool and
-                    'action' in item['financial_impact'] for item in event['choices']) and
-                any(item['advances_goal'] for item in event['choices'])):
+            errors = goal_scenario_errors(event)
+            if not errors:
                 break
+            app.logger.warning('Goal scenario validation failed (attempt %d): %s',
+                               attempt + 1, ', '.join(errors))
         else:
-            return {'error': 'The generated goal scenario was incomplete. Your game has not advanced; please try again.'}
+            app.logger.warning('Using prewritten goal scenario after validation failures')
+            event = fallback_goal_scenario()
         for item in event['choices']:
             item.pop('custom_amount', None)
             item['effect'] = 'goal_progress' if item.pop('advances_goal') else 'none'

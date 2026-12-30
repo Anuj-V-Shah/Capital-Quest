@@ -3,36 +3,56 @@ import json
 import time
 from dotenv import load_dotenv
 from google.api_core.exceptions import ServiceUnavailable
+import requests
 import google.generativeai as genai
 
 load_dotenv()
 genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
 
+def _call_backup_model(prompt, api_key):
+    """Use a separate key without changing the SDK's process-wide configuration."""
+    response = requests.post(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+        headers={'x-goog-api-key': api_key},
+        json={"contents": [{"parts": [{"text": prompt}]}],
+              "generationConfig": {"responseMimeType": "application/json"}},
+        timeout=90,
+    )
+    response.raise_for_status()
+    data = response.json()
+    return json.loads(data['candidates'][0]['content']['parts'][0]['text'])
+
+
 def _call_generative_model(prompt):
     try:
         model = genai.GenerativeModel('gemini-3.5-flash-lite')
-        # Give slower scenarios time to finish. Avoid automatic retries so a
-        # service outage does not silently consume several requests and minutes.
         try:
-            response = model.generate_content(
-                prompt,
-                generation_config={"response_mime_type": "application/json"},
-                request_options={"timeout": 90, "retry": None},
-            )
-        except ServiceUnavailable:
-            # Retry once for a temporary 503, but not indefinitely or on quota errors.
-            time.sleep(1)
-            response = model.generate_content(
-                prompt,
-                generation_config={"response_mime_type": "application/json"},
-                request_options={"timeout": 90, "retry": None},
-            )
-        return json.loads(response.text)
-
+            try:
+                response = model.generate_content(
+                    prompt,
+                    generation_config={"response_mime_type": "application/json"},
+                    request_options={"timeout": 90, "retry": None},
+                )
+            except ServiceUnavailable:
+                time.sleep(1)
+                response = model.generate_content(
+                    prompt,
+                    generation_config={"response_mime_type": "application/json"},
+                    request_options={"timeout": 90, "retry": None},
+                )
+            return json.loads(response.text)
+        except Exception:
+            backup_key = (os.getenv('GEMINI_API_KEY_FALLBACK', '').strip()
+                          or os.getenv('GEMINI_BACKUP_API_KEY', '').strip())
+            if not backup_key:
+                raise
+            print('Primary Gemini request failed; trying backup key.', flush=True)
+            return _call_backup_model(prompt, backup_key)
     except json.JSONDecodeError:
         print("Gemini returned invalid JSON.", flush=True)
         return {"error": "Gemini returned an invalid response. Your game has not advanced; please try again."}
     except Exception as e:
+        # Never log exception details, request headers or keys.
         print(f"Error calling Generative AI Model: {type(e).__name__}", flush=True)
         return {"error": "Gemini did not return a scenario. Your game has not advanced; please try again."}
 
@@ -64,8 +84,8 @@ def generate_goal_scenario(name, age, goal, balance, income, life_events):
        {{"description": "Practice with free resources. (+$0)",
          "financial_impact": {{"action": "DEPOSIT", "amount": 0, "description": "Practice"}},
          "advances_goal": true}},
-       {{"description": "Pay for a course. (-$200)",
-         "financial_impact": {{"action": "WITHDRAWAL", "amount": 200, "description": "Course"}},
+       {{"description": "Buy a reference book. (-$30)",
+         "financial_impact": {{"action": "WITHDRAWAL", "amount": 30, "description": "Reference book"}},
          "advances_goal": true}},
        {{"description": "Wait for now. (+$0)",
          "financial_impact": {{"action": "DEPOSIT", "amount": 0, "description": "Wait"}},

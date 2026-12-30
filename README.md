@@ -237,6 +237,40 @@ python -m scripts.simulation --runs 15 --mode offline
 - Insuring
 - Comprehending risk
 
+## AI Scenario Quality Checker
+
+The checker generates scenarios for four **fictional** player profiles and
+checks everyday decisions, goal decisions, and job offers. It checks required
+fields, choice counts, distinct choice text, financial amounts and signs,
+goal flags, and whether one job choice retains the current income. A few
+keyword rules flag possible invented background details for human review.
+
+Try it without calling any APIs:
+
+```bash
+python -m scripts.scenario_quality --demo
+```
+
+To evaluate live Gemini responses, first configure `GEMINI_API_KEY` in `.env`:
+
+```bash
+python -m scripts.scenario_quality --live --runs 2
+```
+
+This makes one Gemini generation per profile per run (8 calls in this example),
+plus any retry by the AI client, and can use API quota or incur charges. It does
+not start a game or call Nessie. The checker prints a summary and writes
+`scenario-quality-report.json`; use `--output path/to/report.json` to change the
+location. The default report is ignored by Git. Reports include synthetic
+profiles and complete model responses, so review them before sharing. Exit status
+is 0 when all deterministic checks pass, 1 for failed checks or generation
+errors, and 2 for command or report-writing errors.
+
+Warnings are heuristic review prompts, not proven errors. Passing the checks
+does not establish factual accuracy, age appropriateness, scenario variety, or
+sound financial advice. Review generated scenarios manually as well. The demo
+uses hand-written examples; its results do not measure Gemini's performance.
+
 ## AI Prompt Engineering
 
 ### Scenario Generation (`ai_agent.generate_mcq`)

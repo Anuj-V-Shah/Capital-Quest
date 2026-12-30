@@ -2,3 +2,9 @@
 .idea/
 __pycache__/
 .venv/
+scenario-quality-report.json
+
+simulation-runs/
+.vercel
+.env*
+.DS_Store

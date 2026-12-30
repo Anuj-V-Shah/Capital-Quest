@@ -6,6 +6,57 @@ A web-based financial life simulation game where players make decisions from age
 
 **Capital Quest**  is an interactive financial literacy game that simulates a person's financial journey through life. Players navigate job offers, major purchases, investments, and unexpected life events—all while managing their checking account balance and learning financial concepts.
 
+## Development journey: `default` to `improv`
+
+The [`default` branch](https://github.com/Anuj-V-Shah/Capital-Quest/tree/default)
+contains the earlier version of the game. The current `improv` branch builds on
+it by addressing gameplay, reliability, and deployment problems step by step:
+
+1. **Organize and stabilize the application.** The original version kept the
+   backend, frontend, and media files in the repository root. The project was
+   reorganized into `backend/`, `frontend/`, and `scripts/`, and automated tests
+   were added for game logic, Gemini response handling, and the Nessie client.
+   A local ledger tracks the displayed balance and history because Nessie
+   sandbox account balances did not update during testing. Unconfirmed banking
+   transactions block the session rather than risking duplicate transfers.
+2. **Make a playthrough more coherent.** Jimmy became the default character,
+   with age-specific animations and a fixed opening event. The game gained a
+   player-selected or custom goal, education and career choices, investments,
+   relationships, gambling, and an early-retirement decision. Goal progress
+   and past events provide context for later scenarios.
+3. **Fix progression and decision handling.** Year advancement, fast-forward,
+   and pending choices were tightened so that a player cannot accidentally
+   skip required decisions or submit the same choice twice. The game prepares
+   the next scenario in the background and adds a roulette interface for the
+   gambling decision. Costs, tuition, salary, and investments follow explicit
+   game rules rather than relying entirely on the generated narrative.
+4. **Investigate failed AI playthroughs.** A local batch produced five completed
+   playthroughs and six failures. The recorded failures included Gemini quota
+   and availability errors and goal scenarios that did not pass validation.
+   Those results motivated more specific diagnostics and further testing;
+   they are a small sample, not a measure of the overall success rate.
+5. **Keep the game playable during AI failures.** Gemini requests now have
+   bounded retries and can use an optional fallback API key. Generated scenarios
+   are checked before use; invalid or unavailable responses can be replaced by
+   prewritten decisions, and an unavailable final analysis has a basic fallback.
+   Error messages distinguish quota, authentication, timeout, availability,
+   connection, and response-format problems without logging keys or prompts.
+6. **Protect public API usage.** Server-side request limits and a shared Gemini
+   call budget reduce quota abuse. Locally, counters use SQLite; on Vercel,
+   Upstash Redis shares the counters across instances. The limits fail closed
+   if their store is unavailable, and prewritten scenarios keep the game
+   playable when the AI budget is exhausted.
+7. **Test and deploy.** Full-playthrough and scenario-quality scripts support
+   offline checks and optional live Gemini evaluation. Python dependencies
+   were declared for Vercel after the first deployment exposed a missing Flask
+   dependency. The Vercel project is connected to this repository's `improv`
+   branch for production deployments.
+
+The work is ongoing: game sessions and transaction history still live in server
+memory, so they can be lost on restart or when Vercel routes requests to another
+instance. The five completed playthroughs also included four negative final net
+worths; more testing is needed before drawing conclusions about game balance.
+
 ## Features
 
 - 🎮 **Life Simulation**: Progress from age 16 to retirement at 67
@@ -46,7 +97,9 @@ Capital-Quest/
 │       ├── images/         # Game logo
 │       └── videos/         # Character animations
 ├── scripts/
-│   └── simulation.py       # Automated simulation and topic classifier
+│   ├── simulation.py       # Automated simulation and topic classifier
+│   ├── background_playthroughs.py # Full games with simulated banking
+│   └── scenario_quality.py # Scenario evaluation for fictional profiles
 ├── test/                   # Backend unit tests
 ├── requirements.txt
 └── .env                    # Local API keys (not committed)
@@ -55,7 +108,7 @@ Capital-Quest/
 ## Setup Instructions
 
 ### 1. Prerequisites
-- Python 3.7+
+- Python 3.12+
 - Google Gemini API key ([Get one here](https://aistudio.google.com/apikey))
 - Capital One Nessie API key ([Nessie getting started](https://prod.nessieisreal.com/getting-started))
 
@@ -63,8 +116,8 @@ Capital-Quest/
 
 ```bash
 # Clone the repository
-git clone https://github.com/df2842/FinLife.git
-cd FinLife
+git clone --branch improv https://github.com/Anuj-V-Shah/Capital-Quest.git
+cd Capital-Quest
 
 # Create and activate a virtual environment, then install dependencies
 python3 -m venv .venv
@@ -182,9 +235,9 @@ python -m http.server 8000 --directory frontend
 - Connected to past life events
 
 **Multiple-Choice Scenarios** (`event_type: "mcq"`)
-- Key life events at ages 18 (college), 21 (car), 38 (house)
-- Random financial dilemmas throughout life
-- Three choices per scenario with varying financial impacts
+- Handwritten goal, education, investment, gambling, and relationship events
+- AI-generated financial dilemmas throughout life, with prewritten fallbacks
+- Choices with varying financial impacts
 
 ### Financial System
 - Each new game creates a Nessie sandbox customer and checking account. Deposits and withdrawals are sent to Nessie over HTTPS.

@@ -1,4 +1,5 @@
 import copy
+import os
 import random
 import secrets
 import uuid
@@ -7,15 +8,16 @@ from functools import wraps
 from pathlib import Path
 from threading import Lock
 
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, g, request, jsonify, send_from_directory
 from flask_cors import CORS
 
 if __package__:
-    from . import ai_agent, api_client, limits
+    from . import ai_agent, api_client, limits, session_store
 else:
     import ai_agent
     import api_client
     import limits
+    import session_store
 
 frontend_dir = Path(__file__).resolve().parent.parent / 'frontend'
 app = Flask(__name__, static_folder=str(frontend_dir), static_url_path='')
@@ -31,9 +33,19 @@ THEMES = ('developing a hobby or career goal', 'managing an unexpected expense',
           'a family or relationship decision', 'weighing financial risk',
           'planning for retirement', 'a practical everyday purchase')
 
-# These are temporary, in-memory games. A restart clears them.
+# Local development uses memory; deployed Vercel instances share Redis.
 game_sessions = {}
 game_locks = {}
+
+
+def shared_sessions_enabled():
+    return bool(os.getenv('VERCEL')) and not app.config.get('TESTING', False)
+
+
+@app.errorhandler(session_store.SessionStoreError)
+def session_storage_error(_error):
+    app.logger.error('Shared game session storage is unavailable')
+    return jsonify({'error': 'Game storage is temporarily unavailable. Please try again.', 'error_code': 'session_storage_unavailable'}), 503
 
 
 @app.before_request
@@ -59,6 +71,31 @@ def one_request_at_a_time(fn):
     def wrapped(*args, **kwargs):
         data = request.get_json(silent=True)
         game_id = data.get('gameId') if isinstance(data, dict) else None
+        if shared_sessions_enabled():
+            try:
+                if not isinstance(game_id, str) or str(uuid.UUID(game_id)) != game_id:
+                    return jsonify({'error': 'Game session not found.'}), 404
+            except ValueError:
+                return jsonify({'error': 'Game session not found.'}), 404
+            token = session_store.acquire(game_id)
+            if token is None:
+                return jsonify({'error': 'Another game action is still in progress.'}), 409
+            try:
+                g.shared_game_id, g.shared_game_token = game_id, token
+                g.shared_game_session = session_store.load(game_id)
+                if g.shared_game_session is None:
+                    return jsonify({'error': 'Game session not found.'}), 404
+                result = fn(*args, **kwargs)
+                if g.shared_game_session is None:
+                    session_store.delete(game_id, token)
+                else:
+                    session_store.save(game_id, token, g.shared_game_session)
+                return result
+            finally:
+                try:
+                    session_store.release(game_id, token)
+                except session_store.SessionStoreError:
+                    app.logger.error('Could not release game lock; it will expire')
         lock = game_locks.get(game_id) if isinstance(game_id, str) else None
         if lock is None:
             return jsonify({'error': 'Game session not found.'}), 404
@@ -138,9 +175,16 @@ def apply_year(session):
 
 def sync_new_transactions(original, candidate):
     """Send each new ledger entry to Nessie once, after AI generation succeeds."""
-    for tx in candidate['transactions'][len(original['transactions']):]:
+    transactions = candidate['transactions'][len(original['transactions']):]
+    if transactions and shared_sessions_enabled():
+        # Persist an uncertainty marker before any external side effect. If a
+        # worker crashes, another worker must not replay a transaction batch.
+        original['banking_blocked'] = True
+        session_store.save(g.shared_game_id, g.shared_game_token, original)
+    for tx in transactions:
         operation = api_client.make_deposit if tx['type'] == 'deposit' else api_client.make_withdrawal
         operation(candidate['accountId'], tx['transaction_date'], tx['amount'], tx['description'])
+    original['banking_blocked'] = False
 
 
 def banking_failure(session):
@@ -441,12 +485,15 @@ def finish_or_event(game_id, candidate, prepared=None):
         if not isinstance(summary, dict) or not all(isinstance(summary.get(k), str) for k in ('persona_title', 'summary', 'best_decision', 'worst_decision')):
             return jsonify({'error': 'The final summary could not be generated. Please try again.'}), 503
         try:
-            sync_new_transactions(game_sessions[game_id], candidate)
+            sync_new_transactions(g.shared_game_session if shared_sessions_enabled() else game_sessions[game_id], candidate)
         except api_client.NessieError:
-            return banking_failure(game_sessions[game_id])
+            return banking_failure(g.shared_game_session if shared_sessions_enabled() else game_sessions[game_id])
         state = public_state(candidate)
-        del game_sessions[game_id]
-        game_locks.pop(game_id, None)
+        if shared_sessions_enabled():
+            g.shared_game_session = None
+        else:
+            del game_sessions[game_id]
+            game_locks.pop(game_id, None)
         return jsonify({'gameOver': True, 'playerState': state, 'finalSummary': summary})
     scenario = prepared if prepared is not None else generate_event(candidate)
     if isinstance(scenario, dict) and scenario.get('error'):
@@ -454,15 +501,18 @@ def finish_or_event(game_id, candidate, prepared=None):
     if not valid_scenario(scenario):
         return jsonify({'error': 'Gemini returned an incomplete scenario. Your game has not advanced; please try again.'}), 503
     try:
-        sync_new_transactions(game_sessions[game_id], candidate)
+        sync_new_transactions(g.shared_game_session if shared_sessions_enabled() else game_sessions[game_id], candidate)
     except api_client.NessieError:
-        return banking_failure(game_sessions[game_id])
+        return banking_failure(g.shared_game_session if shared_sessions_enabled() else game_sessions[game_id])
     candidate['pending_choices'] = scenario['choices']
     candidate['pending_goal'] = scenario.get('allow_custom_goal') is True
     candidate['recent_titles'].append(scenario['scenario_title'])
     candidate.setdefault('recent_scenarios', []).append(f"{scenario['scenario_title']}: {scenario['scenario_description']}")
     candidate['prepared'] = None
-    game_sessions[game_id] = candidate
+    if shared_sessions_enabled():
+        g.shared_game_session = candidate
+    else:
+        game_sessions[game_id] = candidate
     return jsonify({'gameOver': False, 'playerState': public_state(candidate), 'nextEvent': scenario})
 
 
@@ -488,6 +538,15 @@ def get_session():
     game_id = data.get('gameId')
     if not isinstance(game_id, str):
         return data, None
+    if shared_sessions_enabled():
+        try:
+            if str(uuid.UUID(game_id)) != game_id:
+                return data, None
+        except ValueError:
+            return data, None
+        if getattr(g, 'shared_game_id', None) == game_id:
+            return data, g.shared_game_session
+        return data, session_store.load(game_id)
     return data, game_sessions.get(game_id)
 
 
@@ -519,7 +578,7 @@ def start_game():
     except api_client.NessieError:
         return jsonify({'error': 'Could not create a Nessie sandbox account. Please check your key and try again.'}), 503
     game_id = str(uuid.uuid4())
-    game_sessions[game_id] = {
+    session = {
         'name': 'Jimmy' if is_jimmy else first.strip() + ' ' + last.strip(), 'age': START_AGE,
         'currentDate': date(date.today().year, 1, 1), 'balance': START_BALANCE,
         'income': 0, 'jobTitle': 'Unemployed', 'life_events': [],
@@ -530,8 +589,12 @@ def start_game():
         'transactions': [], 'started': False, 'pending_choices': [], 'pending_goal': False,
         'accountId': account_id, 'banking_blocked': False, 'prepared': None,
     }
-    game_locks[game_id] = Lock()
-    return jsonify({'gameId': game_id, 'playerState': public_state(game_sessions[game_id])})
+    if shared_sessions_enabled():
+        session_store.create(game_id, session)
+    else:
+        game_sessions[game_id] = session
+        game_locks[game_id] = Lock()
+    return jsonify({'gameId': game_id, 'playerState': public_state(session)})
 
 
 @app.route('/game/state', methods=['POST'])

@@ -134,7 +134,7 @@ python -m http.server 8000 --directory frontend
 - `POST /game/state` - Get current player state
 - `POST /game/advance-year` - Progress to the next year
 - `POST /game/prepare-next` - Generate the next scenario without advancing the game
-- `POST /game/fast-forward` - Jump to a target age
+- `POST /game/fast-forward` - Internal simulation endpoint (not shown in the game UI)
 - `POST /game/history` - Retrieve transaction history
 
 ### Decision Handling
@@ -162,7 +162,7 @@ python -m http.server 8000 --directory frontend
 
 ### Financial System
 - Each new game creates a Nessie sandbox customer and checking account. Deposits and withdrawals are sent to Nessie over HTTPS.
-- The application also keeps an in-memory ledger for the displayed balance and transaction log, including negative balances. Nessie account balances did not update during testing, so the game calculates the balance from its recorded transactions.
+- The application also keeps a session ledger for the displayed balance and transaction log, including negative balances. Nessie account balances did not update during testing, so the game calculates the balance from its recorded transactions.
 - If a transaction cannot be confirmed, the game stops that session rather than automatically repeating a potentially successful transaction.
 - Balance updated after each decision
 - Annual salary deposits (if employed)
@@ -178,15 +178,18 @@ In the playable game, choose a suggested long-term goal for Jimmy or enter your
 own when he turns 18. Gemini uses that goal to generate later decisions. His
 choices can build goal steps, and later years include investment, gambling,
 relationship, and early-retirement decisions. Early retirement stops salary
-but the game continues to age 67. Fast-forward skips intervening decisions, but
-players must choose a goal and a college path at age 18 before jumping past it. After choosing a goal, continue to the college decision without advancing a year. At 19, Jimmy can choose a one-year internship that temporarily replaces his current job; it is only recorded as completed after that year. At 22, a general trainee position is offered without assuming specialist credentials. Community college costs $4,800 annually for two years; a four-year college costs $6,930 annually for four years. These simplified tuition amounts exclude fees, aid, loans, and changes to work hours; completion is recorded after the modeled years, without an automatic salary increase.
+but the game continues to age 67. After choosing a goal, continue to the college decision without advancing a year. At 19, Jimmy can choose a one-year internship that temporarily replaces his current job; it is only recorded as completed after that year. At 22, a general trainee position is offered without assuming specialist credentials. Community college costs $4,800 annually for two years; a four-year college costs $6,930 annually for four years. These simplified tuition amounts exclude fees, aid, loans, and changes to work hours; completion is recorded after the modeled years, without an automatic salary increase.
 
 Annual income and modeled net worth are displayed; available cash is shown when entering an investment or gambling amount.
 The simulated fund alternates between +8% and -4% per year; these are fixed
 game rules, not real stock returns. Net worth is cash plus the simulated fund:
 the game does not separately model property, loans, or other assets and debts.
 Nessie records the cash transfers; fund values are stored in the game session.
-Game sessions are in memory and do not survive a server restart.
+Locally, sessions are in memory. On Vercel, sessions are stored in Upstash Redis
+and expire seven days after the last saved action; each game action uses a
+shared lock. An uncertainty marker is saved before Nessie transactions so a
+worker crash does not automatically replay a potentially completed transfer.
+The browser does not yet resume a session after a page refresh.
 
 The `scripts/simulation.py` script enables automated gameplay for research purposes:
 
@@ -277,7 +280,7 @@ Wedding choices use illustrative player shares of $15,000 and $35,000; actual co
 
 ## Known Issues & Considerations
 
-- Game sessions and transaction history are stored in memory (lost on server restart and unsuitable for serverless hosting)
+- The browser does not save its session ID, so refreshing the page starts a new game
 - No player authentication system
 - API rate limits may affect rapid gameplay
 - Character videos are stored in `frontend/assets/videos/`

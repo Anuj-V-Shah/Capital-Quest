@@ -21,9 +21,10 @@ function makeElement() {
     };
 }
 
-async function playDecision(age, choices, fail = false, allowCustomGoal = false, pageLocation = { protocol: 'http:', hostname: 'localhost', port: '8000', origin: 'http://localhost:8000' }, rouletteResponse = null) {
+async function playDecision(age, choices, fail = false, allowCustomGoal = false, pageLocation = { protocol: 'http:', hostname: 'localhost', port: '8000', origin: 'http://localhost:8000' }, rouletteResponse = null, blockWelcomeAutoplay = false) {
     const elements = {};
     const element = id => elements[id] ||= makeElement();
+    if (blockWelcomeAutoplay) element('welcome-video').play = () => Promise.reject(new Error('Autoplay blocked'));
     const videoIds = ['young', 'adult', 'older'].flatMap(stage =>
         ['arms-crossed', 'thoughtful', 'worried'].map(kind => `vid-${stage}-${kind}`));
     element('bitmoji').querySelectorAll = () => videoIds.map(element);
@@ -45,7 +46,7 @@ async function playDecision(age, choices, fail = false, allowCustomGoal = false,
         addEventListener: (event, handler) => handler(),
     };
     // addEventListener('click', ...) needs a separate name from element.click().
-    for (const id of ['start-button', 'next-year-button', 'history-button', 'jump-button', 'exit-button']) {
+    for (const id of ['start-button', 'next-year-button', 'history-button', 'exit-button']) {
         const el = element(id);
         el.addEventListener = (event, handler) => { el.clickHandler = handler; };
     }
@@ -61,6 +62,18 @@ async function playDecision(age, choices, fail = false, allowCustomGoal = false,
 const withdrawal = amount => ({ description: 'Spend', financial_impact: { action: 'WITHDRAWAL', amount } });
 const deposit = amount => ({ description: 'Save', financial_impact: { action: 'DEPOSIT', amount } });
 const job = { description: 'Work', financial_impact: { income: 12000, title: 'Job' } };
+
+test('blocked welcome autoplay displays an animated fallback without a play button', async () => {
+    const { element } = await playDecision(16, [job, job], false, false, undefined, null, true);
+    assert.equal(element('welcome-animation').src, 'assets/videos/jimmy-welcome.gif');
+    assert.equal(element('welcome-animation').classList.contains('hidden'), false);
+    assert.equal(element('welcome-video').classList.contains('hidden'), true);
+});
+
+test('game screen no longer includes a jump-to-age control', () => {
+    const html = fs.readFileSync('frontend/index.html', 'utf8');
+    assert.doesNotMatch(html, /jump-age-input|jump-button|Jump to Age/);
+});
 
 test('the goal screen submits a trimmed custom goal', async () => {
     const { element, getDecisionBody } = await playDecision(18, [deposit(0), deposit(0)], false, true);

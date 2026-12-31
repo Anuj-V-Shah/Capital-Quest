@@ -30,6 +30,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const loaderMessage = document.getElementById('loader-message');
     const startScreen = document.getElementById('start-screen');
     const startButton = document.getElementById('start-button');
+    const welcomeVideo = document.getElementById('welcome-video');
+    const welcomeAnimation = document.getElementById('welcome-animation');
+    // iOS Low Power Mode can reject autoplay even for muted inline video.
+    // An animated image preserves the welcome animation without requiring a tap.
+    welcomeVideo.muted = true;
+    const welcomePlayback = welcomeVideo.play();
+    if (welcomePlayback && typeof welcomePlayback.catch === 'function') {
+        welcomePlayback.catch(() => {
+            welcomeAnimation.src = 'assets/videos/jimmy-welcome.gif';
+            welcomeAnimation.classList.remove('hidden');
+            welcomeVideo.classList.add('hidden');
+        });
+    }
     const gameContent = document.getElementById('game-content');
     const splitContainer = document.getElementById('split-container');
     const bitmojiContainer = document.getElementById('bitmoji');
@@ -58,8 +71,6 @@ document.addEventListener('DOMContentLoaded', () => {
     let rouletteChoice = null;
     const historyButton = document.getElementById('history-button');
     const historyDropdown = document.getElementById('history-dropdown');
-    const jumpAgeInput = document.getElementById('jump-age-input');
-    const jumpButton = document.getElementById('jump-button');
     const exitButton = document.getElementById('exit-button');
 
     // Two animations for each stage of the player's life.
@@ -382,7 +393,6 @@ document.addEventListener('DOMContentLoaded', () => {
     nextYearButton.addEventListener('click', async () => {
         showLoader('Loading your next year...');
         nextYearButton.disabled = true;
-        jumpButton.disabled = true;
         try {
             // If the player clicks early, wait for the existing request instead of starting another.
             if (preparation) await preparation;
@@ -408,7 +418,6 @@ document.addEventListener('DOMContentLoaded', () => {
             nextYearContainer.classList.remove('hidden');
         } finally {
             nextYearButton.disabled = false;
-            jumpButton.disabled = false;
             hideLoader();
         }
     });
@@ -441,48 +450,6 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (error) {
             console.error("Failed to load history:", error);
             historyDropdown.innerHTML = '<li>Error loading history</li>';
-        }
-    });
-
-    // Validate the target age before asking the backend to fast-forward.
-    jumpButton.addEventListener('click', async () => {
-        const currentAge = parseInt(ageDisplay.textContent.replace('Age: ', ''), 10);
-        const targetAge = parseInt(jumpAgeInput.value, 10);
-        if (isNaN(targetAge) || targetAge <= currentAge || targetAge > 67) {
-            alert(`Please enter a valid target age between ${currentAge + 1} and 67.`);
-            return;
-        }
-        const wasShowingCharacter = !splitContainer.classList.contains('hidden');
-        const previousStory = storyText.textContent;
-        showLoader('Fast-forwarding and creating your AI scenario. This may take a moment.');
-        nextYearButton.disabled = true;
-        jumpButton.disabled = true;
-        storyText.textContent = `Initiating fast forward to age ${targetAge}...`;
-        try {
-            if (preparation) await preparation;
-            preparation = null;
-            const response = await fetch(`${API_BASE_URL}/game/fast-forward`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ gameId: gameId, targetAge: targetAge })
-            });
-            const responseData = await readResponse(response);
-            jumpAgeInput.value = '';
-            updateStatusUI(responseData.playerState);
-            if (responseData.gameOver) {
-                showScorecard(responseData.finalSummary);
-            } else {
-                renderEvent(responseData.nextEvent);
-            }
-        } catch (error) {
-            console.error('Fast forward error:', error);
-            alert(`Could not confirm fast forward: ${error.message}. Check the game state before trying again.`);
-            storyText.textContent = previousStory;
-            if (wasShowingCharacter) splitContainer.classList.remove('hidden');
-        } finally {
-            nextYearButton.disabled = false;
-            jumpButton.disabled = false;
-            hideLoader();
         }
     });
 

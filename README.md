@@ -50,9 +50,10 @@ of problems and improvements:
 
 ## Current limitations
 
-Game sessions and transaction history are stored in server memory. Progress can
-be lost after a restart or if a request reaches a different server instance.
-Financial outcomes are illustrative game mechanics, not financial advice.
+On Vercel, game sessions and transaction history are stored in Upstash for up
+to seven days after the latest game action. A browser refresh currently starts
+a new game; there is no account or save-and-resume feature. Financial outcomes
+are illustrative game mechanics, not financial advice.
 
 ## For developers
 

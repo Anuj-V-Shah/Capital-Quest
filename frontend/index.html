@@ -18,7 +18,8 @@
         <button id="start-button">Start Game</button>
         <p class="disclaimer">All trademarks are the property of their respective owners. Any resemblance to real people or events is coincidental.</p>
         <div id="welcome-portrait" aria-hidden="true">
-            <video id="welcome-video" src="assets/videos/jimmy-welcome.mp4" autoplay loop muted playsinline></video>
+            <video id="welcome-video" src="assets/videos/jimmy-welcome.mp4" autoplay loop muted playsinline webkit-playsinline preload="auto"></video>
+            <img id="welcome-animation" class="hidden" alt="">
         </div>
     </div>
 
@@ -59,15 +60,10 @@
             </div>
         </main>
 
-        <!-- Optional controls for jumping ahead and inspecting past transactions. -->
+        <!-- Exit the game or inspect past transactions. -->
         <footer id="utility-bar">
             <button id="exit-button" type="button">Exit Game</button>
             <div id="game-controls">
-                <div id="age-jump-section">
-                    <label class="visually-hidden" for="jump-age-input">Jump to age</label>
-                    <input type="number" id="jump-age-input" placeholder="Jump to Age" min="17" max="67">
-                    <button id="jump-button">Fast Forward</button>
-                </div>
                 <div class="dropdown">
                     <button id="history-button" aria-expanded="false" aria-controls="history-dropdown">Transaction Log</button>
                     <ul id="history-dropdown" class="dropdown-content"></ul>

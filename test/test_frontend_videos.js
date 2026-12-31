@@ -21,7 +21,7 @@ function makeElement() {
     };
 }
 
-async function playDecision(age, choices, fail = false, allowCustomGoal = false, pageLocation = { protocol: 'http:', hostname: 'localhost', port: '8000', origin: 'http://localhost:8000' }, rouletteResponse = null, blockWelcomeAutoplay = false) {
+async function playDecision(age, choices, fail = false, allowCustomGoal = false, pageLocation = { protocol: 'http:', hostname: 'localhost', port: '8000', origin: 'http://localhost:8000' }, rouletteResponse = null, blockWelcomeAutoplay = false, recovery = null) {
     const elements = {};
     const element = id => elements[id] ||= makeElement();
     if (blockWelcomeAutoplay) element('welcome-video').play = () => Promise.reject(new Error('Autoplay blocked'));
@@ -32,12 +32,15 @@ async function playDecision(age, choices, fail = false, allowCustomGoal = false,
     let startBody;
     let startUrl;
     let decisionBody;
+    const recoveryTimers = [];
+    const prepareBodies = [];
     const fetch = async (url, options) => {
         if (url.endsWith('/game/start')) { startUrl = url; startBody = JSON.parse(options.body); }
         if (url.endsWith('/game/start')) return { ok: true, json: async () => ({ gameId: 'test', playerState: state(1000) }) };
-        if (url.endsWith('/game/advance-year')) return { ok: true, json: async () => ({ playerState: state(1000), nextEvent: { scenario_title: 'Choice', scenario_description: 'Choose', choices, allow_custom_goal: allowCustomGoal } }) };
+        if (url.endsWith('/game/advance-year')) return { ok: true, json: async () => ({ playerState: state(1000), nextEvent: { scenario_title: 'Choice', scenario_description: 'Choose', choices, allow_custom_goal: allowCustomGoal, ...(recovery ? { ai_fallback: true, notice: 'Both Gemini keys were tried; a prewritten alternative is being used.' } : {}) } }) };
         if (url.endsWith('/decision/mcq')) { decisionBody = JSON.parse(options.body); return { ok: !fail, json: async () => fail ? { error: 'Failed' } : { playerState: state(900), rouletteResult: rouletteResponse } }; }
-        if (url.endsWith('/game/prepare-next')) return { ok: true };
+        if (url.endsWith('/game/prepare-next')) { prepareBodies.push(JSON.parse(options.body)); return { ok: true, json: async () => ({ready: true}) }; }
+        if (url.endsWith('/game/ai-recovery')) return { ok: true, json: async () => ({ available: recovery.shift() }) };
         throw new Error(`Unexpected request: ${url}`);
     };
     const document = {
@@ -52,16 +55,37 @@ async function playDecision(age, choices, fail = false, allowCustomGoal = false,
     }
     let reloaded = false;
     let finishSpin;
-    const context = { document, fetch, requestAnimationFrame: callback => callback(), setTimeout: callback => { finishSpin = callback; }, location: pageLocation, window: { location: { reload: () => { reloaded = true; } } }, console: { error() {} }, alert() {} };
+    const context = { document, fetch, requestAnimationFrame: callback => callback(), setTimeout: (callback, delay) => { if (delay >= 30000) recoveryTimers.push({callback, delay}); else finishSpin = callback; return 1; }, clearTimeout() {}, location: pageLocation, window: { location: { reload: () => { reloaded = true; } } }, console: { error() {} }, alert() {} };
     vm.runInNewContext(fs.readFileSync('frontend/script.js', 'utf8'), context);
     await element('start-button').click();
     await element('next-year-button').result;
-    return { element, videoIds, startUrl, finishSpin: () => finishSpin(), wasReloaded: () => reloaded, startBody, getDecisionBody: () => decisionBody };
+    return { element, videoIds, startUrl, recoveryTimers, prepareBodies, finishSpin: () => finishSpin(), wasReloaded: () => reloaded, startBody, getDecisionBody: () => decisionBody };
 }
 
 const withdrawal = amount => ({ description: 'Spend', financial_impact: { action: 'WITHDRAWAL', amount } });
 const deposit = amount => ({ description: 'Save', financial_impact: { action: 'DEPOSIT', amount } });
 const job = { description: 'Work', financial_impact: { income: 12000, title: 'Job' } };
+
+test('recovery checks back off and preserve the current decision', async () => {
+    const {element, recoveryTimers} = await playDecision(25, [deposit(0), deposit(0)], false, false, undefined, null, false, [false, true]);
+    const originalChoices = element('choices-container').children.slice();
+    assert.equal(recoveryTimers[0].delay, 30000);
+    await recoveryTimers[0].callback();
+    assert.equal(recoveryTimers[1].delay, 60000);
+    await recoveryTimers[1].callback();
+    assert.match(element('story-text').textContent, /AI is responding again/);
+    assert.deepEqual(element('choices-container').children, originalChoices);
+    assert.equal(recoveryTimers.length, 2);
+});
+
+test('recovery refreshes an already prepared next year', async () => {
+    const {element, recoveryTimers, prepareBodies} = await playDecision(25, [deposit(0), deposit(0)], false, false, undefined, null, false, [true]);
+    await element('choices-container').children[0].onclick();
+    assert.equal(prepareBodies.length, 1);
+    await recoveryTimers[0].callback();
+    assert.equal(prepareBodies.length, 2);
+    assert.equal(prepareBodies[1].refreshFallback, true);
+});
 
 test('blocked welcome autoplay displays an animated fallback without a play button', async () => {
     const { element } = await playDecision(16, [job, job], false, false, undefined, null, true);

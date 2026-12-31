@@ -13,11 +13,13 @@ from flask_cors import CORS
 
 if __package__:
     from . import ai_agent, api_client, limits, session_store
+    from .validation import valid_scenario, goal_scenario_errors, valid_goals
 else:
     import ai_agent
     import api_client
     import limits
     import session_store
+    from validation import valid_scenario, goal_scenario_errors, valid_goals
 
 frontend_dir = Path(__file__).resolve().parent.parent / 'frontend'
 app = Flask(__name__, static_folder=str(frontend_dir), static_url_path='')
@@ -50,7 +52,7 @@ def session_storage_error(_error):
 
 @app.before_request
 def limit_expensive_requests():
-    if request.method != 'POST' or request.path not in ('/game/start', '/game/advance-year', '/game/prepare-next', '/game/fast-forward'):
+    if request.method != 'POST' or request.path not in ('/game/start', '/game/advance-year', '/game/prepare-next', '/game/fast-forward', '/game/ai-recovery'):
         return None
     try:
         allowed, retry_after = limits.request_budget(request.remote_addr or 'unknown', request.path == '/game/start')
@@ -194,64 +196,6 @@ def banking_failure(session):
     return jsonify({'error': 'Nessie could not confirm a transaction. Start a new game to avoid duplicates.'}), 503
 
 
-def valid_scenario(scenario):
-    if not isinstance(scenario, dict) or not isinstance(scenario.get('scenario_title'), str) or not isinstance(scenario.get('scenario_description'), str):
-        return False
-    choices = scenario.get('choices')
-    if not isinstance(choices, list):
-        return False
-    if not choices:
-        return scenario.get('allow_custom_goal') is True
-    for choice in choices:
-        if not isinstance(choice, dict) or not isinstance(choice.get('description'), str):
-            return False
-        impact = choice.get('financial_impact')
-        if not isinstance(impact, dict):
-            return False
-        if 'action' in impact:
-            if impact['action'] not in ('DEPOSIT', 'WITHDRAWAL') or type(impact.get('amount')) is not int or impact['amount'] < 0 or not isinstance(impact.get('description'), str):
-                return False
-        elif type(impact.get('income')) is not int or not 0 <= impact['income'] <= 500000 or not isinstance(impact.get('title'), str):
-            return False
-    # A scenario should contain one kind of choice, not a mixture of jobs and transactions.
-    return all(('action' in c['financial_impact']) == ('action' in choices[0]['financial_impact']) for c in choices)
-
-
-def goal_scenario_errors(event):
-    """Return fixed diagnostic codes only; never include generated or player data."""
-    if not isinstance(event, dict):
-        return ['not_an_object']
-    errors = []
-    for field in ('scenario_title', 'scenario_description'):
-        if not isinstance(event.get(field), str) or not event[field].strip():
-            errors.append('invalid_' + field)
-    choices = event.get('choices')
-    if not isinstance(choices, list) or len(choices) != 3:
-        errors.append('invalid_choice_count')
-        return errors
-    for choice in choices:
-        if not isinstance(choice, dict):
-            errors.append('invalid_choice')
-            continue
-        if not isinstance(choice.get('description'), str) or not choice['description'].strip():
-            errors.append('invalid_choice_description')
-        impact = choice.get('financial_impact')
-        if not isinstance(impact, dict):
-            errors.append('invalid_financial_impact')
-        else:
-            if impact.get('action') not in ('DEPOSIT', 'WITHDRAWAL'):
-                errors.append('invalid_action')
-            if type(impact.get('amount')) is not int or impact['amount'] < 0:
-                errors.append('invalid_amount')
-            if not isinstance(impact.get('description'), str) or not impact['description'].strip():
-                errors.append('invalid_impact_description')
-        if type(choice.get('advances_goal')) is not bool:
-            errors.append('invalid_advances_goal')
-    if not any(isinstance(c, dict) and c.get('advances_goal') is True for c in choices):
-        errors.append('no_goal_progress_choice')
-    return list(dict.fromkeys(errors))
-
-
 def fallback_goal_scenario():
     """Offer a modest, playable decision when AI output fails validation."""
     return {
@@ -273,7 +217,19 @@ def fallback_notice(result):
     code = result.get('error_code') if isinstance(result, dict) else None
     if not isinstance(code, str) or code not in ai_agent.ERROR_MESSAGES:
         code = 'invalid_response' if not isinstance(result, dict) or not result.get('error') else 'provider_error'
-    return code, ai_agent.ERROR_MESSAGES[code] + ' A prewritten alternative is being used.'
+    return code, ai_agent.ERROR_MESSAGES[code] + ' Both Gemini keys were tried; a prewritten alternative is being used.'
+
+
+def fallback_permitted(result):
+    return isinstance(result, dict) and result.get('fallback_allowed') is True
+
+
+def incomplete_attempts(result):
+    if isinstance(result, dict) and result.get('error'):
+        return {'error': result['error'] + ' Both Gemini keys could not be tried. Please retry.',
+                'error_code': result.get('error_code', 'provider_error')}
+    return {'error': 'Gemini returned an invalid response. Both keys must be tried before using a fallback; please retry.',
+            'error_code': 'invalid_response'}
 
 
 def fallback_regular_scenario(session, job):
@@ -328,6 +284,8 @@ def special_event(session):
 
     if age == 18 and not session['goal']:
         result = ai_agent.generate_goals(session['name'], session['life_events'])
+        if not valid_goals(result) and not fallback_permitted(result):
+            return incomplete_attempts(result)
         goals = result.get('goals') if isinstance(result, dict) else None
         if (not isinstance(goals, list) or len(goals) != 2 or
             any(not isinstance(goal, str) or not goal.strip() or len(goal.strip()) > 60 or
@@ -339,11 +297,17 @@ def special_event(session):
             # Keep both parental suggestions available during an AI outage.
             goals = random.sample(('teacher', 'electrician', 'nurse', 'chef',
                                    'architect', 'software developer', 'mechanic', 'artist'), 2)
-        return {'scenario_title': 'A dream for the future',
+        event = {'scenario_title': 'A dream for the future',
                 'scenario_description': f'{session["name"]} is thinking about the future. His parents each have a dream for him, but he can choose his own path.',
                 'allow_custom_goal': True,
                 'choices': [choice(f'{parent}’s dream: {goal[0].upper() + goal[1:]}', effect=f'goal:{goal}')
                             for parent, goal in zip(('Dad', 'Mom'), goals)]}
+        if fallback_permitted(result):
+            event['notice'] = fallback_notice(result)[1]
+            event['ai_fallback'] = True
+        else:
+            event['ai_generated'] = True
+        return event
     if age == 18 and session['goal'] and not session.get('college_decided', False):
         return {'scenario_title': 'A path after high school',
                 'scenario_description': 'Jimmy lives with his parents and can choose college or another path. Tuition is charged each year, with no financial aid or loans modeled. His current job and income stay unchanged.',
@@ -374,10 +338,13 @@ def special_event(session):
             event = ai_agent.generate_goal_scenario(session['name'], age, session['goal'],
                                                     session['balance'], session['income'], context)
             if isinstance(event, dict) and event.get('error'):
+                if not fallback_permitted(event):
+                    return incomplete_attempts(event)
                 code, notice = fallback_notice(event)
                 app.logger.warning('Goal scenario AI failure: %s; using prewritten scenario', code)
                 event = fallback_goal_scenario()
                 event['notice'] = notice
+                event['ai_fallback'] = True
                 break
             errors = goal_scenario_errors(event)
             if not errors:
@@ -385,9 +352,9 @@ def special_event(session):
             app.logger.warning('Goal scenario validation failed (attempt %d): %s',
                                attempt + 1, ', '.join(errors))
         else:
-            app.logger.warning('Using prewritten goal scenario after validation failures')
-            event = fallback_goal_scenario()
-            event['notice'] = fallback_notice(None)[1]
+            return incomplete_attempts(event)
+        if not event.get('ai_fallback'):
+            event['ai_generated'] = True
         for item in event['choices']:
             item.pop('custom_amount', None)
             item['effect'] = 'goal_progress' if item.pop('advances_goal') else 'none'
@@ -462,12 +429,17 @@ def generate_event(session):
             break
         app.logger.warning('Scenario validation failed (attempt %d): invalid_scenario', attempt + 1)
     else:
-        event = None
+        return incomplete_attempts(event)
     if event is None or (isinstance(event, dict) and event.get('error')):
+        if not fallback_permitted(event):
+            return incomplete_attempts(event)
         code, notice = fallback_notice(event)
         app.logger.warning('Scenario AI failure: %s; using prewritten scenario', code)
         event = fallback_regular_scenario(session, job)
         event['notice'] = notice
+        event['ai_fallback'] = True
+    else:
+        event['ai_generated'] = True
     # Only handwritten events may change the structured state through effects.
     if isinstance(event, dict):
         event.pop('allow_custom_goal', None)
@@ -482,6 +454,8 @@ def finish_or_event(game_id, candidate, prepared=None):
     """Only save the candidate year after its scenario has been generated successfully."""
     if candidate['age'] >= END_AGE:
         summary = prepared if prepared is not None else retirement_summary(candidate)
+        if isinstance(summary, dict) and summary.get('error'):
+            return jsonify({'error': summary['error']}), 503
         if not isinstance(summary, dict) or not all(isinstance(summary.get(k), str) for k in ('persona_title', 'summary', 'best_decision', 'worst_decision')):
             return jsonify({'error': 'The final summary could not be generated. Please try again.'}), 503
         try:
@@ -524,10 +498,13 @@ def retirement_summary(session):
     ]
     summary = ai_agent.generate_fs(session['name'], session['balance'], session['income'], context, session['transactions'])
     if not isinstance(summary, dict) or not all(isinstance(summary.get(k), str) and summary[k].strip() for k in ('persona_title', 'summary', 'best_decision', 'worst_decision')):
+        if not fallback_permitted(summary):
+            return incomplete_attempts(summary)
         code, notice = fallback_notice(summary)
         app.logger.warning('Retirement summary AI failure: %s; using basic summary', code)
         summary = fallback_summary(session)
         summary['summary'] = notice + ' ' + summary['summary']
+        summary['ai_fallback'] = True
     return summary
 
 
@@ -605,6 +582,24 @@ def get_game_state():
     return jsonify({'playerState': public_state(session)})
 
 
+@app.route('/game/ai-recovery', methods=['POST'])
+def check_ai_recovery():
+    data, session = get_session()
+    if session is None:
+        return jsonify({'error': 'Game session not found.'}), 404
+    try:
+        allowed, retry_after = limits.recovery_budget(data['gameId'])
+    except limits.LimitStoreUnavailable:
+        return jsonify({'error': 'Usage protection is temporarily unavailable.'}), 503
+    if not allowed:
+        response = jsonify({'error': 'Please wait before checking again.'})
+        response.status_code = 429
+        response.headers['Retry-After'] = str(retry_after)
+        return response
+    result = ai_agent.check_availability()
+    return jsonify({'available': isinstance(result, dict) and result.get('available') is True})
+
+
 @app.route('/game/advance-year', methods=['POST'])
 @one_request_at_a_time
 def advance_year():
@@ -630,14 +625,17 @@ def advance_year():
 @one_request_at_a_time
 def prepare_next():
     """Generate the next event without changing the player's age or moving money."""
-    _, session = get_session()
+    data, session = get_session()
     if session is None:
         return jsonify({'error': 'Game session not found.'}), 404
     if session['banking_blocked']:
         return banking_failure(session)
     if not session['started'] or session['pending_choices'] or session['pending_goal']:
         return jsonify({'error': 'Make the current decision first.'}), 400
-    if session['prepared'] is not None:
+    old_prepared = session['prepared']
+    refresh_fallback = (data.get('refreshFallback') is True and old_prepared is not None and
+                        isinstance(old_prepared.get('content'), dict) and old_prepared['content'].get('ai_fallback') is True)
+    if old_prepared is not None and not refresh_fallback:
         return jsonify({'ready': True})
 
     candidate = copy.deepcopy(session)
@@ -647,12 +645,16 @@ def prepare_next():
         apply_year(candidate)
     if candidate['age'] >= END_AGE:
         content = retirement_summary(candidate)
+        if isinstance(content, dict) and content.get('error'):
+            return jsonify({'error': content['error']}), 503
         if not isinstance(content, dict) or not all(isinstance(content.get(k), str) for k in ('persona_title', 'summary', 'best_decision', 'worst_decision')):
             return jsonify({'error': 'Could not prepare the final summary.'}), 503
     else:
         content = generate_event(candidate)
         if not valid_scenario(content):
             return jsonify({'error': 'Could not prepare the next scenario.'}), 503
+    if refresh_fallback and isinstance(content, dict) and content.get('ai_fallback'):
+        return jsonify({'ready': True, 'ai_fallback': True})
     session['prepared'] = {'age': candidate['age'], 'content': content}
     return jsonify({'ready': True})
 

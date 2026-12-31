@@ -15,8 +15,8 @@ end, the game presents a financial persona and a summary of the journey.
 
 Gemini generates scenarios using the player's age, finances, goals, and past
 choices. Capital One's Nessie sandbox records simulated banking transactions;
-no real bank account or money is involved. Prewritten scenarios keep the game
-playable when AI generation fails or its usage budget is exhausted.
+no real bank account or money is involved. If both Gemini keys fail, prewritten
+scenarios keep the game moving while it checks for AI recovery.
 
 ## How it was built
 

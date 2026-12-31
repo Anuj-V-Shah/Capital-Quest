@@ -7,9 +7,10 @@ import requests
 import google.generativeai as genai
 
 if __package__:
-    from . import limits
+    from . import limits, validation
 else:
     import limits
+    import validation
 
 load_dotenv()
 genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
@@ -17,7 +18,7 @@ genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
 
 def _error_code(exc):
     """Classify failures without exposing exception text, prompts, or keys."""
-    if isinstance(exc, (json.JSONDecodeError, KeyError, IndexError)):
+    if isinstance(exc, (json.JSONDecodeError, KeyError, IndexError, InvalidResponse)):
         return 'invalid_response'
     if isinstance(exc, ResourceExhausted):
         return 'quota_exceeded'
@@ -53,6 +54,10 @@ class BudgetExceeded(Exception):
     pass
 
 
+class InvalidResponse(Exception):
+    pass
+
+
 def _reserve_ai_call():
     allowed, _ = limits.ai_budget()
     if not allowed:
@@ -60,7 +65,6 @@ def _reserve_ai_call():
 
 def _call_backup_model(prompt, api_key):
     """Use a separate key without changing the SDK's process-wide configuration."""
-    _reserve_ai_call()
     response = requests.post(
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
         headers={'x-goog-api-key': api_key},
@@ -73,12 +77,21 @@ def _call_backup_model(prompt, api_key):
     return json.loads(data['candidates'][0]['content']['parts'][0]['text'])
 
 
-def _call_generative_model(prompt):
+def _call_generative_model(prompt, validator=None):
+    primary_attempted = False
+    backup_attempted = False
+    def checked(value):
+        if validator is not None and not validator(value):
+            if validator is _valid_goal_scenario:
+                print('Goal scenario validation failed: ' + ', '.join(validation.goal_scenario_errors(value)), flush=True)
+            raise InvalidResponse
+        return value
     try:
         model = genai.GenerativeModel('gemini-3.5-flash-lite')
         try:
             try:
                 _reserve_ai_call()
+                primary_attempted = True
                 response = model.generate_content(
                     prompt,
                     generation_config={"response_mime_type": "application/json"},
@@ -87,12 +100,13 @@ def _call_generative_model(prompt):
             except (ServiceUnavailable, DeadlineExceeded):
                 time.sleep(1)
                 _reserve_ai_call()
+                primary_attempted = True
                 response = model.generate_content(
                     prompt,
                     generation_config={"response_mime_type": "application/json"},
                     request_options={"timeout": 90, "retry": None},
                 )
-            return json.loads(response.text)
+            return checked(json.loads(response.text))
         except (BudgetExceeded, limits.LimitStoreUnavailable):
             raise
         except Exception as primary_error:
@@ -102,15 +116,27 @@ def _call_generative_model(prompt):
             if not backup_key:
                 raise
             print('Primary Gemini request failed; trying backup key.', flush=True)
-            return _call_backup_model(prompt, backup_key)
+            _reserve_ai_call()
+            backup_attempted = True
+            return checked(_call_backup_model(prompt, backup_key))
     except (BudgetExceeded, limits.LimitStoreUnavailable) as e:
         code = 'budget_exceeded' if isinstance(e, BudgetExceeded) else 'protection_unavailable'
         print(f'Gemini request blocked: {code}', flush=True)
-        return {'error': ERROR_MESSAGES[code], 'error_code': code}
+        return {'error': ERROR_MESSAGES[code], 'error_code': code, 'fallback_allowed': False}
     except Exception as e:
         code = _error_code(e)
         print(f'Gemini request failed: {code}', flush=True)
-        return {'error': ERROR_MESSAGES[code], 'error_code': code}
+        return {'error': ERROR_MESSAGES[code], 'error_code': code,
+                'fallback_allowed': primary_attempted and backup_attempted}
+
+
+def _valid_goal_scenario(value):
+    return not validation.goal_scenario_errors(value)
+
+
+def check_availability():
+    return _call_generative_model('Return only this JSON object: {"available": true}',
+                                  lambda value: isinstance(value, dict) and value.get('available') is True)
 
 def generate_goals(name, life_events):
     prompt = f"""
@@ -122,7 +148,7 @@ def generate_goals(name, life_events):
     Return only JSON in this format: {{"goals": ["architect", "chef"]}}.
     Choose fresh possibilities rather than always using the examples.
     """
-    return _call_generative_model(prompt)
+    return _call_generative_model(prompt, validation.valid_goals)
 
 def generate_goal_scenario(name, age, goal, balance, income, life_events):
     prompt = f"""
@@ -148,7 +174,7 @@ def generate_goal_scenario(name, age, goal, balance, income, life_events):
          "advances_goal": false}}
     ]}}
     """
-    return _call_generative_model(prompt)
+    return _call_generative_model(prompt, _valid_goal_scenario)
 
 def generate_mcq(name, age, date, balance, income, life_events, specifier="N/A"):
     prompt = f"""
@@ -203,7 +229,7 @@ def generate_mcq(name, age, date, balance, income, life_events, specifier="N/A")
     Now, based on the provided Player Context, generate a new, unique scenario. Your response must be only the valid JSON object, with no other text or markdown formatting.
     """
 
-    return _call_generative_model(prompt)
+    return _call_generative_model(prompt, lambda value: validation.valid_regular(value, False))
 
 def generate_jo(name, age, income, title, life_events):
     prompt = f"""
@@ -246,7 +272,7 @@ def generate_jo(name, age, income, title, life_events):
     Now, based on the provided Player Context, generate a new, unique job scenario. Your response must be only the valid JSON object, with no other text or markdown formatting.
     """
 
-    return _call_generative_model(prompt)
+    return _call_generative_model(prompt, lambda value: validation.valid_regular(value, True))
 
 def generate_fs(name, balance, income, life_events, history):
     simplified_history = [
@@ -277,4 +303,4 @@ def generate_fs(name, balance, income, life_events, history):
     Your response must be only a valid JSON object with the keys: "persona_title", "summary", "best_decision", and "worst_decision".
     """
 
-    return _call_generative_model(prompt)
+    return _call_generative_model(prompt, validation.valid_summary)

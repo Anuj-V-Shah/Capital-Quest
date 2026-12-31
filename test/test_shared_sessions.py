@@ -80,7 +80,7 @@ class SharedGameTests(unittest.TestCase):
         game_id = self.client.post('/game/start', json={}).json['gameId']
         event = self.client.post('/game/advance-year', json={'gameId': game_id}).json['nextEvent']
         self.client.post('/decision/job', json={'gameId': game_id, 'choice': event['choices'][0]})
-        with patch('backend.app.ai_agent.generate_mcq', return_value={'error': 'outage'}), \
+        with patch('backend.app.ai_agent.generate_mcq', return_value={'error': 'outage', 'fallback_allowed': True}), \
              patch('backend.app.api_client.make_deposit', side_effect=SystemExit) as send:
             with self.assertRaises(SystemExit):
                 self.client.post('/game/advance-year', json={'gameId': game_id})
@@ -106,7 +106,7 @@ class SharedGameTests(unittest.TestCase):
             if len(calls) == 2:
                 raise session_store.SessionStoreError('Storage unavailable')
             actual_save(*args)
-        with patch('backend.app.ai_agent.generate_mcq', return_value={'error': 'outage'}), \
+        with patch('backend.app.ai_agent.generate_mcq', return_value={'error': 'outage', 'fallback_allowed': True}), \
              patch.object(session_store, 'save', side_effect=fail_final_save):
             result = self.client.post('/game/advance-year', json={'gameId': game_id})
         self.assertEqual(result.status_code, 503)

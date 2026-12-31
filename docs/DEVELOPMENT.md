@@ -53,11 +53,13 @@ Create a `.env` file in the project root:
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
 CAPITAL_ONE_API_KEY=your_nessie_api_key_here
-# Optional: key from a different Gemini project, for quota or availability failures
+# Required for automatic prewritten fallbacks: a second Gemini key
 GEMINI_API_KEY_FALLBACK=your_second_gemini_api_key_here
 ```
 
-The optional backup key is tried if the primary Gemini request fails. Keys in the same Google Cloud project
+The backup key is tried if the primary Gemini request fails or returns invalid
+content. Both keys must be tried before the app uses a prewritten fallback.
+If the backup key is missing, the request fails and the player can retry. Keys in the same Google Cloud project
 share rate limits; a different project may have separate quota. Both keys use
 the same Gemini model, so a service-wide outage can affect both. Restart the
 app and any simulations after changing `.env`.
@@ -73,7 +75,8 @@ retries and the fallback key. These are fixed windows. Adjust the positive
 integer environment variables `CAPITAL_QUEST_REQUESTS_PER_MINUTE`,
 `CAPITAL_QUEST_STARTS_PER_HOUR`, `CAPITAL_QUEST_GLOBAL_STARTS_PER_HOUR`,
 `CAPITAL_QUEST_AI_CALLS_PER_MINUTE`, and `CAPITAL_QUEST_AI_CALLS_PER_DAY` to
-match your quota. A budget exhausted in game uses the prewritten alternatives.
+match your quota. If the budget prevents either key from being tried, the
+request fails and the player can retry after the limit resets.
 
 Locally, processes on the same machine share a SQLite counter in the system
 temporary directory; set `CAPITAL_QUEST_LIMIT_DB` to a shared writable path to
@@ -94,8 +97,13 @@ quotas and platform bot/rate protection. A separate deployment or application
 using the same Gemini key can consume quota outside this app's cap.
 
 The game retries a temporary Gemini outage or timeout once and tries the backup
-key when configured. If generation still fails, or a scenario remains invalid
-after a retry, it can use a prewritten scenario or a basic retirement summary.
+key when configured. If both keys are tried and generation still fails, it can
+use a prewritten scenario or a basic retirement summary. While a fallback is in
+use and the game remains open, the browser checks Gemini in the background,
+starting after 30 seconds and increasing the interval up to five minutes. These
+checks count toward the same AI budget. Normal generation also tries Gemini
+again, and a recovered connection can refresh an already-prepared fallback
+without replacing the player's current decision.
 The game displays a short reason, and the server logs a category such as
 `quota_exceeded`, `authentication_failed`, `timeout`, `service_unavailable`,
 `connection_failed`, or `invalid_response`. These diagnostics do not include

@@ -106,3 +106,8 @@ def request_budget(address, start=False):
 def ai_budget():
     return consume([('ai:minute', 60, setting('CAPITAL_QUEST_AI_CALLS_PER_MINUTE', 30)),
                     ('ai:day', 86400, setting('CAPITAL_QUEST_AI_CALLS_PER_DAY', 300))])
+
+
+def recovery_budget(game_id):
+    identifier = hashlib.sha256(game_id.encode('utf-8')).hexdigest()
+    return consume([('ai-recovery:' + identifier, 60, 1)])

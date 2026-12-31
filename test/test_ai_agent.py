@@ -124,6 +124,41 @@ class GeminiResponseTests(unittest.TestCase):
         self.assertIn('error', ai_agent._call_generative_model('test'))
         post.assert_not_called()
 
+    @patch.dict('os.environ', {'GEMINI_API_KEY_FALLBACK': 'second-key'})
+    @patch('backend.ai_agent.requests.post')
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_invalid_primary_schema_tries_second_key(self, model_class, post):
+        model_class.return_value.generate_content.return_value = Mock(text='{"goals": ["chef", "chef"]}')
+        post.return_value.json.return_value = {'candidates': [{'content': {'parts': [{'text': '{"goals": ["chef", "nurse"]}'}]}}]}
+        self.assertEqual(ai_agent.generate_goals('Player', []), {'goals': ['chef', 'nurse']})
+        post.assert_called_once()
+
+    @patch.dict('os.environ', {'GEMINI_API_KEY_FALLBACK': 'second-key'})
+    @patch('backend.ai_agent.requests.post')
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_both_invalid_responses_allow_prewritten_fallback(self, model_class, post):
+        model_class.return_value.generate_content.return_value = Mock(text='{"goals": []}')
+        post.return_value.json.return_value = {'candidates': [{'content': {'parts': [{'text': '{"goals": []}'}]}}]}
+        result = ai_agent.generate_goals('Player', [])
+        self.assertEqual(result['error_code'], 'invalid_response')
+        self.assertTrue(result['fallback_allowed'])
+
+    @patch.dict('os.environ', {'GEMINI_API_KEY_FALLBACK': '', 'GEMINI_BACKUP_API_KEY': ''})
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_missing_second_key_does_not_allow_fallback(self, model_class):
+        model_class.return_value.generate_content.return_value = Mock(text='invalid')
+        self.assertFalse(ai_agent.generate_goals('Player', [])['fallback_allowed'])
+
+    @patch.dict('os.environ', {'GEMINI_API_KEY_FALLBACK': 'second-key'})
+    @patch('backend.ai_agent.requests.post')
+    @patch('backend.ai_agent.genai.GenerativeModel')
+    def test_exhausted_budget_before_second_key_does_not_allow_fallback(self, model_class, post):
+        model_class.return_value.generate_content.return_value = Mock(text='invalid')
+        with patch('backend.ai_agent.limits.ai_budget', side_effect=[(True, 0), (False, 10)]):
+            result = ai_agent.generate_goals('Player', [])
+        self.assertFalse(result['fallback_allowed'])
+        post.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

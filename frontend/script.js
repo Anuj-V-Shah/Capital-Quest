@@ -24,6 +24,11 @@ document.addEventListener('DOMContentLoaded', () => {
     let gameId = null;
     let currentPlayerState = {};
     let preparation = null;
+    let recoveryTimer = null;
+    let recoveryActive = false;
+    let recoveryVersion = 0;
+    let recoveryDelay = 30000;
+    let advancing = false;
 
     // Cache page elements that the game updates in response to player actions.
     const loader = document.getElementById('loader');
@@ -72,6 +77,51 @@ document.addEventListener('DOMContentLoaded', () => {
     const historyButton = document.getElementById('history-button');
     const historyDropdown = document.getElementById('history-dropdown');
     const exitButton = document.getElementById('exit-button');
+
+    function stopRecovery() {
+        recoveryActive = false;
+        recoveryVersion += 1;
+        if (recoveryTimer !== null) clearTimeout(recoveryTimer);
+        recoveryTimer = null;
+        recoveryDelay = 30000;
+    }
+
+    function startRecovery() {
+        if (recoveryActive) return;
+        recoveryActive = true;
+        const version = ++recoveryVersion;
+        const schedule = () => {
+            if (recoveryActive && version === recoveryVersion) recoveryTimer = setTimeout(check, recoveryDelay);
+        };
+        const check = async () => {
+            recoveryTimer = null;
+            try {
+                const response = await fetch(`${API_BASE_URL}/game/ai-recovery`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ gameId })
+                });
+                const result = await readResponse(response);
+                if (!recoveryActive || version !== recoveryVersion) return;
+                if (result.available) {
+                    stopRecovery();
+                    if (storyText.textContent.includes('a prewritten alternative is being used.')) {
+                        storyText.textContent += '\n\nAI is responding again. The game will try Gemini for the next AI-generated scenario.';
+                    }
+                    // Refresh a previously prepared fallback without replacing a choice on screen.
+                    if (!advancing && !nextYearContainer.classList.contains('hidden')) {
+                        if (preparation) await preparation;
+                        if (!advancing && !nextYearContainer.classList.contains('hidden')) preparation = prepareNextYear(true);
+                    }
+                    return;
+                }
+            } catch (error) {
+                // Retry later without interrupting the player's current decision.
+            }
+            recoveryDelay = Math.min(recoveryDelay * 2, 300000);
+            schedule();
+        };
+        schedule();
+    }
 
     // Two animations for each stage of the player's life.
     const youngVideos = ['vid-young-arms-crossed', 'vid-young-thoughtful'];
@@ -132,6 +182,9 @@ document.addEventListener('DOMContentLoaded', () => {
             splitContainer.classList.add('hidden');
             return;
         }
+
+        if (event.ai_fallback) startRecovery();
+        else if (event.ai_generated) stopRecovery();
 
         // Use the worried animation when at least two of three choices cost money.
         const costlyChoices = event.choices.filter(choice =>
@@ -241,6 +294,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // At retirement, populate the summary and let the player restart.
     function showScorecard(summary) {
+        stopRecovery();
         document.getElementById('persona-title').textContent = summary.persona_title;
         document.getElementById('summary-text').textContent = summary.summary;
         document.getElementById('best-decisions').textContent = summary.best_decision;
@@ -338,12 +392,12 @@ document.addEventListener('DOMContentLoaded', () => {
     exitButton.addEventListener('click', () => window.location.reload());
 
     // Prepare the next scenario in the background after the current choice is saved.
-    async function prepareNextYear() {
+    async function prepareNextYear(refreshFallback = false) {
         try {
             const response = await fetch(`${API_BASE_URL}/game/prepare-next`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ gameId })
+                body: JSON.stringify({ gameId, ...(refreshFallback ? { refreshFallback: true } : {}) })
             });
             await readResponse(response);
         } catch (error) {
@@ -391,6 +445,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Advance the simulation and show the next event or the final scorecard.
     nextYearButton.addEventListener('click', async () => {
+        advancing = true;
         showLoader('Loading your next year...');
         nextYearButton.disabled = true;
         try {
@@ -417,6 +472,7 @@ document.addEventListener('DOMContentLoaded', () => {
             splitContainer.classList.add('hidden');
             nextYearContainer.classList.remove('hidden');
         } finally {
+            advancing = false;
             nextYearButton.disabled = false;
             hideLoader();
         }

@@ -58,7 +58,8 @@ are illustrative game mechanics, not financial advice.
 ## For developers
 
 See the [developer guide](docs/DEVELOPMENT.md) for local setup, API configuration,
-tests, simulation tools, deployment settings, and details of the game mechanics.
+deployment settings, and details of the game mechanics. Tests and simulation
+tools are available on the [`improv` branch](https://github.com/Anuj-V-Shah/Capital-Quest/tree/improv).
 
 ## Credits
 

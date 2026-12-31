@@ -17,11 +17,6 @@ Capital-Quest/
 │   └── assets/
 │       ├── images/         # Game logo
 │       └── videos/         # Character animations
-├── scripts/
-│   ├── simulation.py       # Automated simulation and topic classifier
-│   ├── background_playthroughs.py # Full games with simulated banking
-│   └── scenario_quality.py # Scenario evaluation for fictional profiles
-├── test/                   # Backend unit tests
 ├── requirements.txt
 └── .env                    # Local API keys (not committed)
 ```
@@ -62,7 +57,7 @@ content. Both keys must be tried before the app uses a prewritten fallback.
 If the backup key is missing, the request fails and the player can retry. Keys in the same Google Cloud project
 share rate limits; a different project may have separate quota. Both keys use
 the same Gemini model, so a service-wide outage can affect both. Restart the
-app and any simulations after changing `.env`.
+app after changing `.env`.
 The older `GEMINI_BACKUP_API_KEY` name is also supported; if both are set,
 `GEMINI_API_KEY_FALLBACK` takes precedence.
 
@@ -176,11 +171,7 @@ python -m http.server 8000 --directory frontend
 - Annual salary deposits (if employed)
 - Age-based living expenses deductions
 
-## Running tests
-
-From the project root, run `python -m unittest discover -s test -v`. The tests use mocked AI responses and do not call Gemini or Nessie.
-
-## Simulation & Analysis
+## Game progression
 
 In the playable game, choose a suggested long-term goal for Jimmy or enter your
 own when he turns 18. Gemini uses that goal to generate later decisions. His
@@ -199,62 +190,9 @@ shared lock. An uncertainty marker is saved before Nessie transactions so a
 worker crash does not automatically replay a potentially completed transfer.
 The browser does not yet resume a session after a page refresh.
 
-The `scripts/simulation.py` script enables automated gameplay for research purposes:
+## Testing and simulations
 
-```bash
-# Run 10 simulations (auto-detects mode)
-python -m scripts.simulation --runs 10
-
-# Server mode (requires Flask app running)
-python -m scripts.simulation --runs 20 --mode server
-
-# Offline mode (direct AI agent calls)
-python -m scripts.simulation --runs 15 --mode offline
-```
-
-**Topic Classification**: Scenarios are categorized into 8 financial literacy topics:
-- Borrowing
-- Saving
-- Consuming
-- Earning
-- Go-to info sources
-- Investing
-- Insuring
-- Comprehending risk
-
-## AI Scenario Quality Checker
-
-The checker generates scenarios for four **fictional** player profiles and
-checks everyday decisions, goal decisions, and job offers. It checks required
-fields, choice counts, distinct choice text, financial amounts and signs,
-goal flags, and whether one job choice retains the current income. A few
-keyword rules flag possible invented background details for human review.
-
-Try it without calling any APIs:
-
-```bash
-python -m scripts.scenario_quality --demo
-```
-
-To evaluate live Gemini responses, first configure `GEMINI_API_KEY` in `.env`:
-
-```bash
-python -m scripts.scenario_quality --live --runs 2
-```
-
-This makes one Gemini generation per profile per run (8 calls in this example),
-plus any retry by the AI client, and can use API quota or incur charges. It does
-not start a game or call Nessie. The checker prints a summary and writes
-`scenario-quality-report.json`; use `--output path/to/report.json` to change the
-location. The default report is ignored by Git. Reports include synthetic
-profiles and complete model responses, so review them before sharing. Exit status
-is 0 when all deterministic checks pass, 1 for failed checks or generation
-errors, and 2 for command or report-writing errors.
-
-Warnings are heuristic review prompts, not proven errors. Passing the checks
-does not establish factual accuracy, age appropriateness, scenario variety, or
-sound financial advice. Review generated scenarios manually as well. The demo
-uses hand-written examples; its results do not measure Gemini's performance.
+The test suite and simulation tools are maintained on the [`improv` branch](https://github.com/Anuj-V-Shah/Capital-Quest/tree/improv).
 
 ## AI Prompt Engineering
 

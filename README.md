@@ -1,66 +1,77 @@
-# Capital Quest 💵
+# Capital Quest — Experimental Branch
 
-An AI-powered financial life simulation where your choices shape a journey from age 16 to retirement.
+This is the `improv` branch, where new updates are developed and tested first.
+For the latest finalized version, visit the [main branch](https://github.com/Anuj-V-Shah/Capital-Quest/tree/main) or [play the game](https://capital-quest-cyan.vercel.app/).
 
-## [Play Capital Quest →](https://capital-quest-cyan.vercel.app/)
+## Getting ready
 
-Open the link in your browser to play. **No installation or API keys are needed.**
+Run the commands below from the project root. Install Python 3.12 or newer and
+Node.js, then set up the Python dependencies:
 
-## The game
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
 
-Guide Jimmy through financial decisions about education, work, saving, investing,
-relationships, and retirement. Choose a long-term goal, weigh the tradeoffs at
-each stage, and see how your decisions affect your finances over time. At the
-end, the game presents a financial persona and a summary of the journey.
+The automated tests below use mock services and do not need API keys. Live
+simulations require the Gemini key in `.env` and may use considerable API quota.
+For server-mode simulations, also configure the Nessie key and start the app.
+See the [developer guide](docs/DEVELOPMENT.md) for configuration and details.
 
-Gemini generates scenarios using the player's age, finances, goals, and past
-choices. Capital One's Nessie sandbox records simulated banking transactions;
-no real bank account or money is involved. If both Gemini keys fail, prewritten
-scenarios keep the game moving while it checks for AI recovery.
+## Automated tests
 
-## How it was built
+The backend tests check game progression, decisions and banking, Gemini response
+validation and fallback, session storage, usage limits, and the scenario-quality
+checker. Run them with:
 
-Capital Quest combines a Python/Flask backend with a JavaScript, HTML, and CSS
-frontend. It uses Gemini for scenario generation, Nessie for sandbox banking,
-Upstash Redis for shared usage limits, and Vercel for hosting.
+```bash
+python -m unittest discover -s test -v
+```
 
-### From the original to the current app
+The frontend tests check browser behavior such as animations, decisions, and AI
+recovery. Run them with:
 
-The [`default` branch](https://github.com/Anuj-V-Shah/Capital-Quest/tree/default)
-contains the earlier version. On `improv`, the project evolved through a series
-of problems and improvements:
+```bash
+node --test test/test_frontend_videos.js
+```
 
-1. **Structure and banking:** Reorganized the code into backend, frontend, and
-   scripts; added tests; and introduced a local ledger when Nessie sandbox
-   balances did not update during testing. Unconfirmed transfers block a
-   session to avoid accidentally repeating transactions.
-2. **Gameplay and progression:** Added Jimmy's age-based animations, a fixed
-   opening, custom goals, education, careers, investments, gambling, and
-   retirement choices. Tightened progression and decision handling, and added
-   background preparation for the next scenario.
-3. **AI reliability:** Investigated failed playthroughs caused by quota errors,
-   outages, and invalid scenarios. Added bounded retries, an optional backup
-   key, response validation, safe error categories, and prewritten fallbacks.
-4. **Public access and quota protection:** Added request limits and a shared
-   Gemini usage budget backed by Upstash, then deployed the app to Vercel.
-   Declaring Python dependencies fixed an initial deployment startup failure.
-5. **Evaluation:** Added automated tests, playthrough simulations, and a
-   scenario-quality checker to assess generated decisions and investigate
-   failures without relying solely on manual playtesting.
+## Simulations
 
-## Current limitations
+Run complete playthroughs with live Gemini and simulated banking:
 
-On Vercel, game sessions and transaction history are stored in Upstash for up
-to seven days after the latest game action. A browser refresh currently starts
-a new game; there is no account or save-and-resume feature. Financial outcomes
-are illustrative game mechanics, not financial advice.
+```bash
+python -m scripts.background_playthroughs --runs 5 --output-dir simulation-runs/my-run
+```
 
-## For developers
+Choose a new output directory for each run. The script writes `decisions.csv`
+for choices, `endings.csv` for completed games, `failures.csv` for failed runs,
+and `status.json` for progress. Some files appear only when they have results.
+It stops after three consecutive failures. To stop an active run, press Ctrl+C.
+Existing CSV examples are in [simulation-runs](simulation-runs/); future run
+outputs remain ignored by Git unless explicitly added.
 
-See the [developer guide](docs/DEVELOPMENT.md) for local setup, API configuration,
-tests, simulation tools, deployment settings, and details of the game mechanics.
+To inspect scenario topics and repeated titles, run:
 
-## Credits
+```bash
+# Direct Gemini calls; no Flask server needed
+python -m scripts.simulation --runs 1 --mode offline
 
-Built with Google Gemini, Capital One's Nessie sandbox, Flask, Upstash Redis,
-and Vercel.
+# Or, with the app running in another terminal
+python -m scripts.simulation --runs 1 --mode server
+```
+
+The topic classifier uses keyword heuristics; it does not establish scenario
+quality or reliably calculate net worth.
+
+## Scenario quality checks
+
+Run an offline demonstration without API calls, or evaluate live Gemini output:
+
+```bash
+python -m scripts.scenario_quality --demo
+python -m scripts.scenario_quality --live --runs 1
+```
+
+The checker writes `scenario-quality-report.json`, which is ignored by Git.
+Live checks use Gemini quota, and the results still need human review.

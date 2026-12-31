@@ -1,0 +1,7 @@
+run,at_utc,error
+1,2026-12-29T23:18:34.291838+00:00,Advance failed at age 48: HTTP 503; Gemini did not return a scenario. Your game has not advanced; please try again.
+2,2026-12-29T23:18:40.665739+00:00,Advance failed at age 16: HTTP 503; Gemini did not return a scenario. Your game has not advanced; please try again.
+5,2026-12-29T23:25:54.923631+00:00,Advance failed at age 19: HTTP 503; The generated goal scenario was incomplete. Your game has not advanced; please try again.
+6,2026-12-29T23:27:55.077118+00:00,Advance failed at age 26: HTTP 503; The generated goal scenario was incomplete. Your game has not advanced; please try again.
+7,2026-12-29T23:28:21.628430+00:00,Advance failed at age 19: HTTP 503; The generated goal scenario was incomplete. Your game has not advanced; please try again.
+9,2026-12-30T04:57:18.768221+00:00,Advance failed at age 26: HTTP 503; Gemini did not return a scenario. Your game has not advanced; please try again.

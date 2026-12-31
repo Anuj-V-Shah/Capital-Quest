@@ -295,7 +295,7 @@ class GameTests(unittest.TestCase):
         event = self.client.post('/game/advance-year', json={'gameId': started['gameId']}).json['nextEvent']
         self.assertEqual(event['scenario_title'], 'A dream for the future')
         self.assertEqual(len(event['choices']), 2)
-        self.assertEqual([c['description'] for c in event['choices']], ['Dad’s dream: singer', 'Mom’s dream: artist'])
+        self.assertEqual([c['description'] for c in event['choices']], ['Dad’s dream: Singer', 'Mom’s dream: Artist'])
         singer = next(choice for choice in event['choices'] if choice.get('effect') == 'goal:singer')
         selected = self.client.post('/decision/mcq', json={'gameId': started['gameId'], 'choice': singer}).json['playerState']
         self.assertEqual(selected['goal'], 'singer')

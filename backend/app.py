@@ -342,7 +342,7 @@ def special_event(session):
         return {'scenario_title': 'A dream for the future',
                 'scenario_description': f'{session["name"]} is thinking about the future. His parents each have a dream for him, but he can choose his own path.',
                 'allow_custom_goal': True,
-                'choices': [choice(f'{parent}’s dream: {goal}', effect=f'goal:{goal}')
+                'choices': [choice(f'{parent}’s dream: {goal[0].upper() + goal[1:]}', effect=f'goal:{goal}')
                             for parent, goal in zip(('Dad', 'Mom'), goals)]}
     if age == 18 and session['goal'] and not session.get('college_decided', False):
         return {'scenario_title': 'A path after high school',
